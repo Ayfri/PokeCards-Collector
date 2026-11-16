@@ -1,11 +1,15 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
+	bucketKey,
 	CARD_LIST_SELECT,
 	type CardDetails,
 	type CardListRow,
+	type CardPageFamily,
 	type CardVersions,
 	type CatalogueManifest,
 	type CatalogueObjectName,
+	contentHash,
+	familyKey,
 	gzipJson,
 	MANIFEST_KEY,
 	objectKey,
@@ -15,28 +19,34 @@ import {
 	type PublishedObject,
 	type PublishSummary,
 	type RawObject,
+	readGzipJson,
 	SET_SELECT,
 	type SetRow,
 	type TypeRow,
 } from '#helpers/catalogue-snapshot.ts';
 import { cardPath } from '#helpers/card-utils.ts';
-import { CATALOGUES, type Language, type LanguagePaths, LANGUAGES } from '#helpers/catalogues.ts';
+import { CATALOGUES, type CardTable, type Language, type LanguagePaths, LANGUAGES, type PriceTable, type SetTable } from '#helpers/catalogues.ts';
 import type { Pokemon } from '#lib/types.js';
+import { CardPageBuckets } from '#scrapers/card-pages.ts';
 import { readAll } from '#scrapers/supabase-sync.ts';
 
 /**
  * Workers-safe publisher: reads the catalogue tables from Supabase and writes them to R2 as content-addressed gzipped JSON objects, then a
  * `manifest.json` that names them. It only reads catalogue tables, never a user table, and the bucket has no public access: the site reads it through its binding.
- * One table is held at a time, since the isolate has 128 MB.
+ * One language's tables are held at a time, since the isolate has 128 MB.
  */
 
 /** An object stays at least this long after the manifest stopped naming it: a site isolate that still holds the previous manifest can read it. */
 const GRACE_MS = 3_600_000;
 
+const PUT_BATCH = 6;
+
 type CardPublishRow = CardListRow & {regulation_mark: string | null; tcgdex_id: string | null; twin_tcgdex_id?: string | null};
 
-/** The only part of a language's card table that outlives its pass: the twin paths the `:versions` objects are built from. */
+/** The only part of a language's card table that outlives its pass: the twin paths the `:versions` objects are built from, and the details its card pages need. */
 interface CardPass {
+	/** Each card's `CardDetails`, which its language's card page records carry. */
+	details: Record<string, CardDetails>;
 	/** The page path of the language's cards by the key the other languages look them up by (`tcgdex_id`, or `twin_tcgdex_id` for Japanese). */
 	links: Map<string, string>;
 	/** Each own card with its own key. */
@@ -66,12 +76,13 @@ const keysOf = (manifest: CatalogueManifest): string[] => Object.values(manifest
 
 class Publisher {
 	private readonly published = new Map<CatalogueObjectName, PublishedObject>();
+	private previous: CatalogueManifest | null = null;
 	private readonly written: CatalogueObjectName[] = [];
 
 	constructor(private readonly supabase: SupabaseClient, private readonly bucket: R2Bucket) {}
 
-	/** An empty table throws and the previous manifest stays: it means a wiped or unreachable database. The derived `:details` and `:versions` can be empty. */
-	private async put<N extends CatalogueObjectName>(name: N, value: RawObject<N>, rows: number): Promise<void> {
+	/** An empty table throws and the previous manifest stays: it means a wiped or unreachable database. The derived `:details`, `:versions` and `:tails` can be empty. */
+	private async put<N extends Exclude<CatalogueObjectName, CardPageFamily>>(name: N, value: RawObject<N>, rows: number): Promise<void> {
 		if (!rows && !name.includes(':')) throw new Error(`${name} has no row, the previous snapshot stays`);
 
 		const {gzip, hash} = await gzipJson(value);
@@ -90,6 +101,74 @@ class Publisher {
 	}
 
 	/**
+	 * Writes the 256 buckets of a card page family under a prefix named by the hash of all of them, and names that prefix in the manifest.
+	 * The buckets are compressed one after the other so one bucket's JSON exists at a time, and only their gzip bytes (a few MB) wait for the prefix.
+	 * A prefix the manifest this run read already names is complete, since a manifest is written after its objects, so nothing is written for it.
+	 * Otherwise bucket 0 is written last and marks a complete family: it is checked like a plain object, and all the buckets are put again when it is absent or
+	 * older than half the grace period, which refreshes them for the collector the same way `put` does. Only a family whose bucket 0 was absent counts as written.
+	 * The other buckets go six at a time, the connections a Worker can have waiting for an answer, so a family takes 43 round trips instead of 256.
+	 */
+	private async putFamily<N extends CardPageFamily>(name: N, buckets: RawObject<N>[]): Promise<void> {
+		const stored: {gzip: Uint8Array<ArrayBuffer>; hash: string}[] = [];
+		let rows = 0;
+		for (const bucket of buckets) {
+			stored.push(await gzipJson(bucket));
+			rows += Object.keys(bucket).length;
+		}
+
+		const hash = await contentHash(new TextEncoder().encode(stored.map(bucket => bucket.hash).join('')));
+		const key = familyKey(name, hash.slice(0, 16));
+
+		if (this.previous?.objects[name]?.key !== key) {
+			const first = await this.bucket.head(bucketKey(key, 0));
+			if (!first || first.uploaded.getTime() < Date.now() - GRACE_MS / 2) {
+				const put = (index: number) => this.bucket.put(bucketKey(key, index), stored[index].gzip, {httpMetadata: {contentType: 'application/gzip'}});
+				for (let index = 1; index < stored.length; index += PUT_BATCH) {
+					await Promise.all(stored.slice(index, index + PUT_BATCH).map((_, offset) => put(index + offset)));
+				}
+				await put(0);
+				if (!first) this.written.push(name);
+			}
+		}
+
+		this.published.set(name, {bytes: stored.reduce((sum, bucket) => sum + bucket.gzip.byteLength, 0), key, rows});
+	}
+
+	private async readBack<N extends CardTable | PriceTable | SetTable>(name: N): Promise<RawObject<N>> {
+		const object = this.published.get(name);
+		if (!object) throw new Error(`${name} was not published before it is read back`);
+		return readGzipJson<RawObject<N>>(this.bucket, object.key);
+	}
+
+	/**
+	 * Builds and writes the card page families of one language, and its `:versions`. It reads the card list, prices and sets back from the bucket,
+	 * where this run just put them, instead of keeping them from the first pass or reading the database again: the first pass holds one table at a time,
+	 * and holding three languages' rows until every language's link map exists would hold three catalogues in the 128 MB of the isolate.
+	 * The rows go straight into the builder, which keeps its own mapped copy, and each family is built inside its `putFamily` call so only one is alive at a time.
+	 */
+	private async publishCardPages(lang: Language, pass: CardPass, passes: ReadonlyMap<Language, CardPass>, pokemons: Pokemon[]): Promise<void> {
+		const {cards, prices, sets} = CATALOGUES[lang].tables;
+		const versions = versionsOf(lang, passes);
+		await this.put(`${cards}:versions`, versions, Object.keys(versions).length);
+
+		const buckets = new CardPageBuckets(lang, {
+			cards: await this.readBack(cards),
+			details: pass.details,
+			pokemons,
+			prices: await this.readBack(prices),
+			sets: await this.readBack(sets),
+			versions,
+		});
+
+		await this.putFamily(`${cards}:codes`, buckets.codes());
+		await this.putFamily(`${cards}:pages`, buckets.pages());
+		await this.putFamily(`${cards}:prints`, buckets.prints());
+
+		const tails = buckets.tails();
+		await this.put(`${cards}:tails`, tails, Object.keys(tails).length);
+	}
+
+	/**
 	 * Publishes the card list and its details in one pass over the table, and returns the links the versions need.
 	 * The name order stays although the grid sorts again in the browser: every stable sort and first-match loop downstream breaks its ties on it
 	 * (price ties in the grid and the share images, the sitemap page boundaries, `bestCardByPokemon`, the import index, the search ranking).
@@ -102,7 +181,7 @@ class Publisher {
 
 		const list: CardListRow[] = [];
 		const details: Record<string, CardDetails> = {};
-		const pass: CardPass = {links: new Map(), own: []};
+		const pass: CardPass = {details, links: new Map(), own: []};
 		const winners = new Map<string, string>();
 
 		for (const {regulation_mark, tcgdex_id, twin_tcgdex_id, ...card} of rows) {
@@ -140,9 +219,15 @@ class Publisher {
 		const stale: string[] = [];
 		let cursor: string | undefined;
 
+		/**
+		 * A card page family is named by its directory (`cards-pages/<hash>`) and holds 256 objects under it, so an object is kept when its own key or its
+		 * directory is kept. A plain object's directory (`cards`) is never a manifest key.
+		 */
+		const kept = (key: string): boolean => keep.has(key) || keep.has(key.slice(0, key.lastIndexOf('/')));
+
 		do {
 			const page = await this.bucket.list({cursor});
-			for (const object of page.objects) if (!keep.has(object.key) && object.uploaded.getTime() < cutoff) stale.push(object.key);
+			for (const object of page.objects) if (!kept(object.key) && object.uploaded.getTime() < cutoff) stale.push(object.key);
 			cursor = page.truncated ? page.cursor : undefined;
 		} while (cursor);
 
@@ -154,6 +239,7 @@ class Publisher {
 		const body = await this.bucket.get(MANIFEST_KEY);
 		const previous = body ? await body.json<CatalogueManifest>() : null;
 		const etag = body?.etag;
+		this.previous = previous;
 
 		const pokemons = await readAll<Pokemon>(this.supabase, 'pokemons', POKEMON_SELECT, 'id');
 		await this.put('pokemons', pokemons, pokemons.length);
@@ -173,10 +259,7 @@ class Publisher {
 			passes.set(lang, await this.publishCards(lang));
 		}
 
-		for (const lang of LANGUAGES) {
-			const versions = versionsOf(lang, passes);
-			await this.put(`${CATALOGUES[lang].tables.cards}:versions`, versions, Object.keys(versions).length);
-		}
+		for (const [lang, pass] of passes) await this.publishCardPages(lang, pass, passes, pokemons);
 
 		/** Every name was put above, so the map holds all of them. */
 		const manifest: CatalogueManifest = {objects: Object.fromEntries(this.published) as CatalogueManifest['objects'], publishedAt: new Date().toISOString()};
