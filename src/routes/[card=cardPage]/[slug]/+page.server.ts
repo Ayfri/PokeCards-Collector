@@ -1,7 +1,6 @@
 import { error, redirect } from '@sveltejs/kit';
 import { findCardBySlug, getCardDetails, getCards, getCardVersions, getPokemons, getPrices, getSets } from '#helpers/catalogue-data.ts';
 import { CATALOGUES, type LanguagePaths } from '#helpers/catalogues.ts';
-import { formatEuros } from '#helpers/format.ts';
 import { cardOgVersion, ogImage } from '#helpers/og-image.ts';
 import { cardPageData, cardPath, cardPrice, formatCardNumber, pokemonsById, setNeighbourLinks, setPath, setsById } from '#helpers/card-utils.ts';
 import { article, breadcrumbs, cardSchema } from '#helpers/seo.ts';
@@ -69,11 +68,10 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 			value ? ` It trades around €${value.toFixed(2)} on Cardmarket.` : '',
 			english && pokemon?.description ? ` ${pokemon.description}` : '',
 		].join('').slice(0, 300),
-		/** The share image draws the name, scan and price, so those make up its version: a new price is a new preview on Discord or X. */
 		image: ogImage(
 			{ code: card.cardCode, kind: 'card', language },
-			`${card.name} ${english ? '' : `${adjective} `}Pokémon card from ${card.setName}${value ? `, worth ${formatEuros(value)} on Cardmarket` : ''}`,
-			...cardOgVersion(card, value),
+			`${card.name} ${english ? '' : `${adjective} `}Pokémon card from ${card.setName}`,
+			...cardOgVersion(card, set),
 		),
 		keywords: (english
 			? [card.name, `${card.name} price`, card.setName, card.rarity, card.artist, 'Pokémon TCG']

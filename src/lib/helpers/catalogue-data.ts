@@ -232,12 +232,6 @@ export async function getCardDetails(language: Language, cardCode: string): Prom
 	return { ...card, ...(hp != null && { hp }), regulationMark, stage, tcgdexId };
 }
 
-/** One card's price, from the memoized price table. */
-export async function getCardPrice(language: Language, cardCode: string): Promise<PriceData | null> {
-	const prices = await getPrices(language);
-	return Object.hasOwn(prices, cardCode) ? prices[cardCode] : null;
-}
-
 /**
  * The same card in the other catalogues, from the `:versions` object the publisher builds. English and French cards share their TCGdex id, and a
  * Japanese card stores the English id of its twin in `twin_tcgdex_id`, so the English id is the key: a Japanese card reads it from its own row, the other two use their `tcgdex_id`.

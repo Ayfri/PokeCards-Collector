@@ -33,7 +33,7 @@ import { formatOgEuros, OG_HEIGHT, OG_WIDTH, type OgPage, ogPrice, type OgTarget
 import { ownedTotals } from '#helpers/owned-cards.ts';
 import { RARITY_SYMBOLS, type RarityTone } from '#helpers/rarity-symbols.ts';
 import { SET_IMAGE_DIR } from '#helpers/set-images.ts';
-import { countCards, getCardDetails, getCardPrice, getCards, getCatalogue, getOwnedCards, getPrices, getSets } from '#helpers/catalogue-data.ts';
+import { countCards, getCardDetails, getCards, getCatalogue, getOwnedCards, getPrices, getSets } from '#helpers/catalogue-data.ts';
 import { RARITY_SHAPES, TYPE_SYMBOLS } from '#helpers/tcg-symbols.ts';
 import { getProfileByUsername } from '#lib/services/profiles.ts';
 import { supabase } from '#lib/supabase.ts';
@@ -80,6 +80,8 @@ const IMAGE_TIMEOUT_MS = 5000;
 /** What one render collects while its layout is built: the scans it fetched itself, and whether every image it needs arrived. */
 interface RenderState {
 	complete: boolean;
+	/** A scan or logo the renderer asked for answered 4xx: the image is complete without it, but the file may arrive later. */
+	missing: boolean;
 	/** A card image drawn as the plate because the card has no scan of its own: the route renders it again as soon as the card has one. */
 	scanless: boolean;
 	sources: ImageSource[];
@@ -364,14 +366,16 @@ function plate(card: Card, height: number): Node {
 	});
 }
 
-/** The card's name, its set with the logo, its flag, energy types and rarity, the price in gold, and the scan. The card, its price and the set come from the memoized catalogue snapshots. */
+/**
+ * The card's name, its set with the logo, its flag, energy types and rarity, and the scan, from the memoized catalogue snapshots.
+ * No price (see `cardOgVersion`), so a render never reads the price table.
+ */
 async function cardImage(language: Language, code: string, state: RenderState): Promise<Node | null> {
-	const [card, priceData, sets] = await Promise.all([getCardDetails(language, code), getCardPrice(language, code), getSets(language)]);
+	const [card, sets] = await Promise.all([getCardDetails(language, code), getSets(language)]);
 	if (!card) return null;
 
 	state.scanless = !card.image;
 	const set = sets.find(entry => entry.setId === card.setId);
-	const price = ogPrice(cardPrice(priceData ?? undefined));
 	const number = card.localId && !borrowsScan(card, language) ? formatCardNumber(card.localId, set?.printedTotal) : '';
 	const types = card.types.split(',').map(type => type.trim()).filter(Boolean);
 	const rarity = card.rarity ? raritySymbol(card.rarity, 30) : null;
@@ -380,7 +384,6 @@ async function cardImage(language: Language, code: string, state: RenderState): 
 		title(card.name, 620),
 		fact(set?.logo ? [image({ src: absoluteImage(set.logo), tw: 'h-[50px] max-w-[140px] object-contain' })] : [icon(Library, 34)], card.setName),
 		fact([flag(language), ...types.map(type => typeSymbol(type, 36)), ...(rarity ? [rarity] : [])], [card.rarity, number].filter(Boolean).join('  ·  ')),
-		price ? hero(formatOgEuros(price), 620) : text({ text: 'No price yet', tw: `mt-2 text-[44px] font-semibold text-[${color('gray-400')}]` }),
 	], card.image ? scan(ogScan(card.image, 'high'), 540) : plate(card, 540));
 }
 
@@ -402,7 +405,7 @@ async function setImage(language: Language, setId: string, state: RenderState): 
 	], trioOrLogo(await scans(ranked(setCards, prices), state)));
 }
 
-/** A failed read throws so the route answers 500 uncached, instead of drawing an empty image that would be stored for a day (user images) or 30 days (card and set images). */
+/** A failed read throws so the route answers 500 uncached, instead of drawing an empty image that would be stored for a day (user images), 30 days (set images) or a year (card images). */
 function readFailed(what: string, error: unknown): never {
 	throw new Error(`OG image: ${what} read failed: ${error instanceof Error ? error.message : JSON.stringify(error)}`);
 }
@@ -527,13 +530,15 @@ interface OgRender {
 	complete: boolean;
 	/** The 1200x630 JPEG. */
 	image: Uint8Array<ArrayBuffer>;
+	/** True when a scan or logo answered 4xx: the route keeps such a card image a month instead of a year. */
+	missing: boolean;
 	/** True for a card image drawn without the card's own scan. */
 	scanless: boolean;
 }
 
 /** The 1200x630 JPEG of `target`, or `null` when the card or set does not exist. */
 export async function renderOgImage(target: OgTarget): Promise<OgRender | null> {
-	const state: RenderState = { complete: true, scanless: false, sources: [] };
+	const state: RenderState = { complete: true, missing: false, scanless: false, sources: [] };
 	const node = await layout(target, state);
 	if (!node) return null;
 
@@ -546,8 +551,8 @@ export async function renderOgImage(target: OgTarget): Promise<OgRender | null> 
 	if (missing.length && !noto.length) state.complete = false;
 
 	/**
-	 * The card hero and the logos the renderer fetches itself: a cached image would keep a blank card for 30 days, so a network error, a timeout
-	 * or a 5xx is retried once, then flags the render as incomplete. A 4xx is a scan that does not exist, final.
+	 * The card hero and the logos the renderer fetches itself: a cached image would keep a blank card for a year, so a network error, a timeout
+	 * or a 5xx is retried once, then flags the render as incomplete. A 4xx is a scan that does not exist, final for this render and flagged `missing`.
 	 */
 	const fetchImage = (input: string, init?: RequestInit): Promise<Response> => {
 		const attempt = async () => {
@@ -556,6 +561,7 @@ export async function renderOgImage(target: OgTarget): Promise<OgRender | null> 
 			await mirrored?.body?.cancel();
 			const response = await fetch(input, { ...init, signal: AbortSignal.any([AbortSignal.timeout(IMAGE_TIMEOUT_MS), ...(init?.signal ? [init.signal] : [])]) });
 			if (response.status >= 500) throw new Error(`${response.status} for ${input}`);
+			if (!response.ok) state.missing = true;
 			return response;
 		};
 		return attempt().catch(attempt).catch((error: unknown) => {
@@ -584,5 +590,5 @@ export async function renderOgImage(target: OgTarget): Promise<OgRender | null> 
 		quality: 85,
 		width: OG_WIDTH,
 	});
-	return { complete: state.complete, image: bytes, scanless: state.scanless };
+	return { complete: state.complete, image: bytes, missing: state.missing, scanless: state.scanless };
 }

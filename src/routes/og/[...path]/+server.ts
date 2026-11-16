@@ -25,12 +25,17 @@ function parseTarget(path: string): OgTarget | null {
  */
 const MISMATCH_MAX_AGE = 300;
 
-/** A card or set image changes rarely and keeps 30 days; the others show a price move or a profile turned private within a day. */
-const lifetimeSeconds = (kind: OgTarget['kind']): number => kind === 'card' || kind === 'set' ? 2_592_000 : 86_400;
+/**
+ * A card image prints no price and its `?v=` hashes everything it draws, so it keeps a year: crawlers fetch the image of every card, and each
+ * expiry is a render. One whose scan or logo the CDN answers 4xx for (`missing`) keeps 30 days like a set image, so a file that arrives after
+ * its URL is drawn within a month. A set image prints its value; the others show a price move or a profile turned private within a day.
+ */
+const lifetimeSeconds = (kind: OgTarget['kind'], missing: boolean): number => kind === 'card' && !missing ? 31_536_000 : kind === 'card' || kind === 'set' ? 2_592_000 : 86_400;
 
 /**
  * A cached image is only rendered again for another `?v=` once it is this old, which bounds the renders a forged `?v=` can cause to one per path,
- * refresh age and colo. A card or set price that lags up to 3 days is fine; a collection or profile preview, which lives a day, is redrawn within the hour.
+ * refresh age and colo. What a card or set image draws shows up within 3 days of its change; a collection or profile preview, which lives a day,
+ * is redrawn within the hour.
  */
 const refreshAfterMs = (kind: OgTarget['kind']): number => kind === 'card' || kind === 'set' ? 259_200_000 : 3_600_000;
 
@@ -54,7 +59,7 @@ const withMaxAge = (response: Response, seconds: number): Response => {
  * A share image: one JPEG per path and `OG_REVISION` in each colo's Cache API, which is a no-op on `workers.dev` and under `vite dev`, where every
  * request renders. The rules:
  * - A `.png` path answers a 301 to its `.jpg` twin with the same query and renders nothing: pages and image indexes outside the site hold such URLs.
- * - A complete image is stored, and cached by browsers, for 30 days (card, set) or a day (page, collection, wishlist, profile).
+ * - A complete image is stored, and cached by browsers, for a year (card), 30 days (set, or a card missing a file) or a day (page, collection, wishlist, profile).
  * - A hit asked for with no `v` or with its own `v` is served as is: an unchanged `v` costs no render for the whole life of the entry.
  * - A hit asked for with another `v` is served with a 5 minute `cache-control`, so no preview pins the old image to the new URL, unless it renders again:
  *   - it is past its refresh age, 3 days for a card or set and an hour for the others;
@@ -106,7 +111,7 @@ export const GET: RequestHandler = async ({ params, url }) => {
 	}
 	if (!rendered) error(404, 'Not found');
 
-	const seconds = lifetimeSeconds(target.kind);
+	const seconds = lifetimeSeconds(target.kind, rendered.missing);
 	const response = new Response(rendered.image, {
 		headers: {
 			'cache-control': `public, max-age=${rendered.complete ? seconds : 60}`,

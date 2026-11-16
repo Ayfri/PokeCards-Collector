@@ -6,7 +6,7 @@ export const OG_WIDTH = 1200;
 export const OG_HEIGHT = 630;
 
 /** Bumped whenever a layout in `og-render.ts` changes: it is part of the cache key of every share image, so they all render again after the next deploy. */
-export const OG_REVISION = 3;
+export const OG_REVISION = 4;
 
 /** The pages with an image of their own that only depends on the catalogue, keyed by the name `/og/page/<name>.jpg` takes. */
 export const OG_PAGES = ['artists', 'binder', 'card.dle', 'cards-list', 'france', 'guess-the-price', 'home', 'japan', 'pokemons', 'sets', 'trainers', 'users'] as const;
@@ -42,16 +42,21 @@ type OgVersion = (number | string | null | undefined)[];
 const ogVersion = (...version: OgVersion): string => shortHash([OG_REVISION, ...version].join('|'));
 
 /**
- * The price a card or set share image prints, at 2 significant digits (4.37 is 4.4, 5477.52 is 5500). The `?v=` hashes this printed value,
- * so a cent move changes neither the URL nor the image, and the preview is not fetched again for a price nobody can read the difference of.
+ * The value a set share image prints, at 2 significant digits (4.37 is 4.4, 5477.52 is 5500). The `?v=` hashes this printed value,
+ * so a cent move changes neither the URL nor the image, and the preview is not fetched again for a value nobody can read the difference of.
  */
 export const ogPrice = (value: number | null): number | null => value ? Number(value.toPrecision(2)) : null;
 
 /** The `ogPrice` as the image prints it, with decimals only below 10 where they are still significant. */
 export const formatOgEuros = (value: number): string => formatEuros(value, value < 1 ? 2 : value < 10 ? 1 : 0);
 
-/** What a card image draws: its name, scan and price, for the `?v=` of the card pages. */
-export const cardOgVersion = (card: Pick<Card, 'image' | 'name'>, price: number | null): OgVersion => [card.name, card.image, ogPrice(price)];
+/**
+ * Everything a card image draws, for the `?v=` of the card pages, so an image that keeps a year still follows a field TCGdex fills in late
+ * (a rarity, a translated set name, a printed total). It prints no price: crawlers fetch the image of every card, so a price would render
+ * every one of them again at each price move.
+ */
+export const cardOgVersion = (card: Pick<Card, 'artImage' | 'image' | 'localId' | 'name' | 'rarity' | 'setName' | 'types'>, set: Pick<Set, 'logo' | 'printedTotal'> | undefined): OgVersion =>
+	[card.name, card.image, card.artImage, card.setName, card.rarity, card.types, card.localId, set?.logo, set?.printedTotal];
 
 /** What a set image draws: the card count and the set value. */
 const setOgVersion = (set: Pick<Set, 'totalCards'>, value: number): OgVersion => [set.totalCards, ogPrice(value)];
