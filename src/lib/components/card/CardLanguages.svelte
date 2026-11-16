@@ -5,8 +5,8 @@
 
 	interface Props {
 		cardCode: string;
-		/** Versions the page load already started for its own card, so only a card swapped in the browser asks the endpoint. */
-		known: { cardCode: string; versions: Promise<LanguagePaths> };
+		/** Versions the page load read for its own card, so only a card swapped in the browser asks the endpoint. */
+		known: { cardCode: string; versions: LanguagePaths };
 		language: Language;
 	}
 

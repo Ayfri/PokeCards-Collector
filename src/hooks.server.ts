@@ -126,7 +126,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	if (cacheKey && response.status === 200 && !response.headers.has('set-cookie') && !response.headers.has('cache-control') && response.headers.get('content-type')?.startsWith('text/html')) {
 		const headers = new Headers(response.headers);
 		headers.set('cache-control', `public, max-age=${HTML_MAX_AGE}`);
-		/** The body is read to its end before the store: a streamed promise that settles on a fallback after the headers left still sets `degraded`. */
+		/** The body is read to its end before the store: a load that streams a promise can still set `degraded` after the headers left. */
 		keepAlive(response.clone().arrayBuffer().then(body => event.locals.degraded ? undefined : edgeCache().put(cacheKey, new Response(body, { headers }))));
 	}
 

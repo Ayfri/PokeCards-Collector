@@ -1,43 +1,43 @@
 import { error, redirect } from '@sveltejs/kit';
-import { findCardBySlug, getCardDetails, getCards, getCardVersions, getPokemons, getPrices, getSets } from '#helpers/catalogue-data.ts';
-import { CATALOGUES, type LanguagePaths } from '#helpers/catalogues.ts';
+import { findCardSlug, getCardPage } from '#helpers/catalogue-data.ts';
+import { CATALOGUES } from '#helpers/catalogues.ts';
 import { cardOgVersion, ogImage } from '#helpers/og-image.ts';
-import { cardPageData, cardPath, cardPrice, formatCardNumber, pokemonsById, setNeighbourLinks, setPath, setsById } from '#helpers/card-utils.ts';
+import { cardPageSlice, cardPrice, cardSlugPath, formatCardNumber, setPath } from '#helpers/card-utils.ts';
 import { article, breadcrumbs, cardSchema } from '#helpers/seo.ts';
 import type { PageServerLoad } from './$types';
 
-/** The English page and the Japanese and French ones share this load. Their wording differs where `english` is tested, and every other line reads the catalogue of `params.card`. */
-export const load: PageServerLoad = async ({ locals, params }) => {
+/**
+ * The English page and the Japanese and French ones share this load. Their wording differs where `english` is tested, and every other line reads the catalogue of `params.card`.
+ * It reads no `locals`, cookie or header: the route is cached for visitors without a session, so its HTML depends on the path and the catalogue only.
+ */
+export const load: PageServerLoad = async ({ params }) => {
 	const language = params.card;
 	const english = language === 'en';
 	const catalogue = CATALOGUES[language];
 	const { adjective } = catalogue;
-	/** Each catalogue has its own prices and sets. The slug lookup shares the memoized card list, so it loads in parallel with the others. */
-	const [found, allCards, prices, pokemons, sets] = await Promise.all([findCardBySlug(language, params.slug), getCards(language), getPrices(language), getPokemons(), getSets(language)]);
+	/** The slug is compared in NFC and lowercase, since a Japanese slug reaches the server percent-encoded in either normalization form. */
+	const wanted = params.slug.normalize('NFC').toLowerCase();
+	const page = await getCardPage(language, wanted);
 
-	if (!found) {
-		throw error(404, 'Card not found');
+	if (!page) {
+		/** A slug that misses (the name was renamed, or typed wrong) points at the card of its `set-number` tail, when it has one. */
+		const slug = await findCardSlug(language, wanted);
+		if (slug === undefined) throw error(404, 'Card not found');
+
+		redirect(301, cardSlugPath(language, slug));
 	}
 
-	if (params.slug !== found.canonical) {
-		redirect(301, cardPath(language, found.card));
+	/** Built from the slug, so it never follows the request's percent-encoding of it. */
+	const canonical = cardSlugPath(language, wanted);
+
+	if (params.slug !== wanted) {
+		redirect(301, canonical);
 	}
 
-	const { cardCode } = found.card;
-	/** Streamed, not awaited: the language switcher is decorative, so a slow or failed read never holds back or breaks the page. */
-	const versions = getCardVersions(language, cardCode).catch((): LanguagePaths => {
-		locals.degraded = true;
-		return { [language]: cardPath(language, found.card) };
-	});
-	const card = await getCardDetails(language, cardCode);
-
-	if (!card) {
-		throw error(404, 'Card not found');
-	}
-
-	const pokemon = card.pokemonNumber && (!english || card.supertype?.toLowerCase() === 'pokémon') ? pokemonsById(pokemons).get(card.pokemonNumber) : undefined;
-	const set = setsById(sets).get(card.setId);
-	const price = prices[card.cardCode];
+	const { card, group, record } = page;
+	const pokemon = card.pokemonNumber && (!english || card.supertype?.toLowerCase() === 'pokémon') ? group.pokemons.find(({ id }) => id === card.pokemonNumber) : undefined;
+	const set = group.sets.find(({ setId }) => setId === card.setId);
+	const price = group.prices[card.cardCode];
 	const value = cardPrice(price);
 
 	/**
@@ -48,16 +48,15 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 	const rarity = english ? card.rarity || 'Pokémon' : card.rarity;
 
 	return {
-		...cardPageData(language, card, allCards, prices, pokemons, sets),
+		...cardPageSlice(card, group),
 		/** The same trail the English set page publishes, so a card sits under its set rather than under the unfiltered grid. */
 		breadcrumbs: breadcrumbs(
 			...(english
 				? set ? [{ name: 'Sets', url: catalogue.setsRoute }, { name: set.name, url: setPath(set, catalogue) }] : [{ name: 'Cards', url: catalogue.gridRoute }]
 				: [{ name: `${adjective} cards`, url: catalogue.gridRoute }, ...(set ? [{ name: set.name, url: setPath(set, catalogue) }] : [])]),
-			{ name: card.name, url: cardPath(language, card) },
+			{ name: card.name, url: canonical },
 		),
-		/** Built from the card, so it never follows the request's percent-encoding of the slug. */
-		canonical: cardPath(language, card),
+		canonical,
 		/** The first sentence answers the query alone, since answer engines quote the start of a page far more than the rest. The price comes last because it goes stale first. */
 		description: [
 			english
@@ -77,10 +76,10 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 			? [card.name, `${card.name} price`, card.setName, card.rarity, card.artist, 'Pokémon TCG']
 			: [card.name, `${card.name} ${adjective.toLowerCase()} card`, card.setName, `${adjective} Pokémon TCG`]
 		).filter(Boolean),
-		neighbours: setNeighbourLinks(language, card, allCards),
+		neighbours: record.neighbours,
 		schemas: [cardSchema(card, price, pokemon, set, catalogue)],
 		title: `${card.name}${numbering} - ${card.setName} Price${english ? '' : ` (${adjective})`}`,
 		type: 'Product' as const,
-		versions,
+		versions: { [language]: canonical, ...record.versions },
 	};
 };

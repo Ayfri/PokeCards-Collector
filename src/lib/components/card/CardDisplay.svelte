@@ -27,7 +27,7 @@
 		/** The shown card first, then its other prints. */
 		prints: Card[];
 		sets: CardPageSet[];
-		versions: Promise<LanguagePaths>;
+		versions: LanguagePaths;
 	}
 
 	let {
