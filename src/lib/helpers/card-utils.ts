@@ -1,4 +1,5 @@
 import { type Catalogue, CATALOGUES, type Language } from '#helpers/catalogues.ts';
+import type { PrintGroup } from '#helpers/catalogue-snapshot.ts';
 import type { Card, CardPageSet, Set as CardSet, Pokemon, PriceData, SetWithPrice } from '#lib/types.js';
 
 /**
@@ -249,9 +250,25 @@ export function cardSlugParts(card: CardLink, language: Language, setSlugs?: Map
 	return [slugify(card.name, language), set, slugify(number)];
 }
 
-/** The card page of a catalogue, percent-encoded for the Japanese names. No `paths.base`, so `goto` and `href` take it as is. */
-export function cardPath(language: Language, card: CardLink, setSlugs?: Map<string, string>): string {
-	return `${CATALOGUES[language].cardRoute}/${encodeURIComponent(cardSlug(card, language, setSlugs))}`;
+/** The card page of a catalogue for a slug, percent-encoded for the Japanese names. No `paths.base`, so `goto` and `href` take it as is. */
+export const cardSlugPath = (language: Language, slug: string): string => `${CATALOGUES[language].cardRoute}/${encodeURIComponent(slug)}`;
+
+export const cardPath = (language: Language, card: CardLink, setSlugs?: Map<string, string>): string => cardSlugPath(language, cardSlug(card, language, setSlugs));
+
+/** A card name has a handful of words, so a slug is never searched past this many leading tokens: a crafted URL stays cheap. */
+const MAX_SLUG_NAME_TOKENS = 32;
+
+/**
+ * The slug a stale card URL points at: the slug retries with its leading words dropped until `set-number` is a key of `tails`.
+ * Only a real `set-number` tail matches, never a lone number or set, so a junk URL does not redirect to a card.
+ */
+export function matchCardTail(tails: ReadonlyMap<string, string>, slug: string): string | undefined {
+	const parts = slug.split('-');
+
+	let found: string | undefined;
+	for (let start = 1; !found && start <= MAX_SLUG_NAME_TOKENS && start < parts.length - 1; start++) found = tails.get(parts.slice(start).join('-'));
+
+	return found;
 }
 
 /** English and French sets use their name, Japanese ones add the set id (`ポケモンジャングル-pmcg2`) since their names repeat. */
@@ -321,8 +338,8 @@ export interface SetNeighbourLinks {
 	previous?: NeighbourLink;
 }
 
-export function setNeighbourLinks(language: Language, card: Pick<Card, 'cardCode' | 'setId'>, cards: Card[]): SetNeighbourLinks {
-	const link = (neighbour?: Card): NeighbourLink | undefined => neighbour && { name: neighbour.name, number: formatCardNumber(neighbour.localId), path: cardPath(language, neighbour) };
+export function setNeighbourLinks(language: Language, card: Pick<Card, 'cardCode' | 'setId'>, cards: Card[], setSlugs?: Map<string, string>): SetNeighbourLinks {
+	const link = (neighbour?: Card): NeighbourLink | undefined => neighbour && { name: neighbour.name, number: formatCardNumber(neighbour.localId), path: cardPath(language, neighbour, setSlugs) };
 	const { next, previous } = setNeighbours(card, cards);
 	return { next: link(next), previous: link(previous) };
 }
@@ -359,7 +376,7 @@ function cardGroups(cards: Card[]): Map<string, Card[]> {
 }
 
 /** The card a Pokémon's neighbours link to: its priciest print, the first listed on a tie. Built once per card and price table. */
-function bestCardByPokemon(cards: Card[], prices: Record<string, PriceData>): Map<number, Card> {
+export function bestCardByPokemon(cards: Card[], prices: Record<string, PriceData>): Map<number, Card> {
 	return memoizedOn(bestMemo, [cards, prices], () => {
 		const best = new Map<number, Card>();
 		const worth = new Map<number, number>();
@@ -406,6 +423,27 @@ interface CardPageData {
 	sets: CardPageSet[];
 }
 
+/** The Pokédex ids a card page shows: the Pokémon, its two dex neighbours, two pre-evolutions, its evolutions and theirs. Empty for a card with no Pokédex number. */
+export function chainIds(pokemonNumber: number | undefined, byId: ReadonlyMap<number, Pick<Pokemon, 'evolves_from' | 'evolves_to'>>): Set<number> {
+	const ids = new Set<number>();
+	if (!pokemonNumber) return ids;
+
+	const current = byId.get(pokemonNumber);
+	ids.add(pokemonNumber - 1).add(pokemonNumber).add(pokemonNumber + 1);
+
+	const pre = current?.evolves_from;
+	if (pre) ids.add(pre);
+	const prePre = pre ? byId.get(pre)?.evolves_from : undefined;
+	if (prePre) ids.add(prePre);
+
+	for (const evolution of current?.evolves_to ?? []) {
+		ids.add(evolution);
+		for (const further of byId.get(evolution)?.evolves_to ?? []) ids.add(further);
+	}
+
+	return ids;
+}
+
 /**
  * The slice of the catalogue a card page reads, so the document carries one card group instead of the tables (11.5 MB when sent whole).
  * The shown card drops the columns only `cardSchema` reads on the server. A neighbouring Pokémon needs a link and no card, so it ships a path.
@@ -450,6 +488,36 @@ export function cardPageData(language: Language, shown: Card, cards: Card[], pri
 		prices: Object.fromEntries(prints.flatMap(card => prices[card.cardCode] ? [[card.cardCode, prices[card.cardCode]]] : [])),
 		prints,
 		sets: [...printSets].flatMap(setId => {
+			const set = setById.get(setId);
+			return set ? [{ logo: set.logo, name: set.name, printedTotal: set.printedTotal, releaseDate: set.releaseDate, setId: set.setId, symbol: set.symbol }] : [];
+		}),
+	};
+}
+
+/**
+ * What `cardPageData` computes, from the print group the publisher stored for the shown card instead of the whole catalogue. The group holds the
+ * card itself, the cards with no set name and the chains of every Pokédex number of the group, so the slice drops what the shown card does not show
+ * and rebuilds the orders from it: the shown card first, then the other prints in the group's price order.
+ */
+export function cardPageSlice(shown: Card, group: PrintGroup<CardSet>): CardPageData {
+	const { regulationMark, tcgdexId, ...print } = shown;
+	/** A card without a set name is not a print. */
+	const prints = [print, ...group.prints.filter(card => card.setName && card.cardCode !== shown.cardCode)];
+
+	const ids = chainIds(shown.pokemonNumber, pokemonsById(group.pokemons));
+	const pokemonPaths: Record<number, string> = {};
+	for (const id of ids) {
+		const path = group.pokemonPaths[id];
+		if (path) pokemonPaths[id] = path;
+	}
+
+	const setById = setsById(group.sets);
+	return {
+		pokemonPaths,
+		pokemons: group.pokemons.filter(pokemon => ids.has(pokemon.id)),
+		prices: Object.fromEntries(prints.flatMap(card => group.prices[card.cardCode] ? [[card.cardCode, group.prices[card.cardCode]]] : [])),
+		prints,
+		sets: [...new Set(prints.map(card => card.setId))].flatMap(setId => {
 			const set = setById.get(setId);
 			return set ? [{ logo: set.logo, name: set.name, printedTotal: set.printedTotal, releaseDate: set.releaseDate, setId: set.setId, symbol: set.symbol }] : [];
 		}),
