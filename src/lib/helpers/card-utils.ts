@@ -235,7 +235,7 @@ export function cardSlug(card: CardLink, language: Language, setSlugs?: Map<stri
 
 /**
  * The `[name, set, number]` parts of `cardSlug`, each possibly empty. A caller that walks a whole catalogue passes one `setSlugs` map for it,
- * since about 200 set names repeat over 21,000 cards: the set is slugified once per distinct value (`slugIndex` runs about 30% faster on the English one).
+ * since about 200 set names repeat over 21,000 cards: the set is slugified once per distinct value (the publisher's `CardPageBuckets` does so).
  */
 export function cardSlugParts(card: CardLink, language: Language, setSlugs?: Map<string, string>): [name: string, set: string, number: string] {
 	const number = /^\d+$/.test(card.localId)
@@ -288,8 +288,8 @@ export function setPath(set: Pick<CardSet, 'name' | 'setId'>, catalogue: Catalog
 export const compareLocalIds = new Intl.Collator('en', { numeric: true }).compare;
 
 /**
- * The cards of each set, grouped in one pass over a card list (the memoized one `getCards` returns), then deduplicated and sorted per set on its
- * first use: a card or set page neither scans the catalogue nor re-sorts, and one visited set does not pay for the 200 others.
+ * The cards of each set, grouped in one pass over a card list (the memoized one `getCards` returns, or the publisher's), then deduplicated and sorted per set on its
+ * first use: a set page and the publisher's neighbour links neither scan the catalogue nor re-sort, and one visited set does not pay for the 200 others.
  */
 const setOrders = new WeakMap<Card[], { bySet: Map<string, Card[]>; sorted: Map<string, Card[]> }>();
 
@@ -349,31 +349,10 @@ export function isCardCode(item: string): boolean {
 	return item.includes('_') && !item.startsWith('http');
 }
 
-const groupMemo = new WeakMap<object, unknown>();
 const bestMemo = new WeakMap<object, unknown>();
 const setMemo = new WeakMap<object, unknown>();
 const valueMemo = new WeakMap<object, unknown>();
 const pokemonMemo = new WeakMap<object, unknown>();
-
-/**
- * The prints of each Pokémon, Trainer or Energy group (`cardGroupKey`), built once per card list. A card without a set name is not a print,
- * and a card the list holds twice counts once, since the card page keys its tiles on `cardCode`.
- */
-function cardGroups(cards: Card[]): Map<string, Card[]> {
-	return memoizedOn(groupMemo, [cards], () => {
-		const groups = new Map<string, Card[]>();
-		const seen = new Set<string>();
-		for (const card of cards) {
-			if (!card.setName || seen.has(card.cardCode)) continue;
-			seen.add(card.cardCode);
-			const key = cardGroupKey(card);
-			const group = groups.get(key);
-			if (group) group.push(card);
-			else groups.set(key, [card]);
-		}
-		return groups;
-	});
-}
 
 /** The card a Pokémon's neighbours link to: its priciest print, the first listed on a tie. Built once per card and price table. */
 export function bestCardByPokemon(cards: Card[], prices: Record<string, PriceData>): Map<number, Card> {
@@ -445,59 +424,10 @@ export function chainIds(pokemonNumber: number | undefined, byId: ReadonlyMap<nu
 }
 
 /**
- * The slice of the catalogue a card page reads, so the document carries one card group instead of the tables (11.5 MB when sent whole).
+ * The slice of a print group a card page reads, so the document carries one card group instead of the tables (11.5 MB when sent whole).
  * The shown card drops the columns only `cardSchema` reads on the server. A neighbouring Pokémon needs a link and no card, so it ships a path.
- */
-export function cardPageData(language: Language, shown: Card, cards: Card[], prices: Record<string, PriceData>, pokemons: Pokemon[], sets: CardSet[]): CardPageData {
-	const { regulationMark, tcgdexId, ...print } = shown;
-	const others = (cardGroups(cards).get(cardGroupKey(shown)) ?? [])
-		.filter(card => card.cardCode !== shown.cardCode)
-		.sort((a, b) => (cardPrice(prices[b.cardCode]) ?? 0) - (cardPrice(prices[a.cardCode]) ?? 0));
-	const prints = [print, ...others];
-
-	const ids = new Set<number>();
-	const pokemonNumber = shown.pokemonNumber;
-	if (pokemonNumber) {
-		const byId = pokemonsById(pokemons);
-		const current = byId.get(pokemonNumber);
-		ids.add(pokemonNumber - 1).add(pokemonNumber).add(pokemonNumber + 1);
-
-		const pre = current?.evolves_from;
-		if (pre) ids.add(pre);
-		const prePre = pre ? byId.get(pre)?.evolves_from : undefined;
-		if (prePre) ids.add(prePre);
-
-		for (const evolution of current?.evolves_to ?? []) {
-			ids.add(evolution);
-			for (const further of byId.get(evolution)?.evolves_to ?? []) ids.add(further);
-		}
-	}
-
-	const best = bestCardByPokemon(cards, prices);
-	const pokemonPaths: Record<number, string> = {};
-	for (const id of ids) {
-		const card = best.get(id);
-		if (card) pokemonPaths[id] = cardPath(language, card);
-	}
-
-	const setById = setsById(sets);
-	const printSets = new Set(prints.map(card => card.setId));
-	return {
-		pokemonPaths,
-		pokemons: pokemons.filter(pokemon => ids.has(pokemon.id)),
-		prices: Object.fromEntries(prints.flatMap(card => prices[card.cardCode] ? [[card.cardCode, prices[card.cardCode]]] : [])),
-		prints,
-		sets: [...printSets].flatMap(setId => {
-			const set = setById.get(setId);
-			return set ? [{ logo: set.logo, name: set.name, printedTotal: set.printedTotal, releaseDate: set.releaseDate, setId: set.setId, symbol: set.symbol }] : [];
-		}),
-	};
-}
-
-/**
- * What `cardPageData` computes, from the print group the publisher stored for the shown card instead of the whole catalogue. The group holds the
- * card itself, the cards with no set name and the chains of every Pokédex number of the group, so the slice drops what the shown card does not show
- * and rebuilds the orders from it: the shown card first, then the other prints in the group's price order.
+ * The group is stored once for all its prints and holds the card itself, the cards with no set name and the chains of every Pokédex number of the group,
+ * so the slice drops what the shown card does not show and rebuilds the orders from it: the shown card first, then the other prints in the group's price order.
  */
 export function cardPageSlice(shown: Card, group: PrintGroup<CardSet>): CardPageData {
 	const { regulationMark, tcgdexId, ...print } = shown;

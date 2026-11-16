@@ -1,6 +1,5 @@
 import type { Card, Pokemon, PriceData, Set } from '#lib/types.js';
 import {
-	type CardDetails,
 	type CardListRow,
 	type CardRecord,
 	type CardVersions,
@@ -13,7 +12,7 @@ import {
 } from '#helpers/catalogue-snapshot.ts';
 import { catalogueManifest, catalogueObject, manifestObject, readBucket } from '#helpers/data-cache.ts';
 import { CATALOGUES, type Language, type LanguagePaths, LANGUAGES } from '#helpers/catalogues.ts';
-import { type CardLink, cardPath, cardSlug, cardSlugParts, cardSlugPath, matchCardTail, memoizedOn, setPath, setsById, setSlug } from '#helpers/card-utils.ts';
+import { type CardLink, cardPath, cardSlugPath, matchCardTail, memoizedOn, setPath, setsById, setSlug } from '#helpers/card-utils.ts';
 import { mirrorPath } from '#helpers/set-images.ts';
 import setTwinsJson from '#scrapers/tcgdex/jp-set-twins.json' with { type: 'json' };
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -63,12 +62,7 @@ export async function getCards(language: Language = 'en'): Promise<Card[]> {
 	return catalogueObject(CATALOGUES[language].tables.cards, rows => rows.map(toCard), true);
 }
 
-/** What a card page reads beyond the list card, by `cardCode`. A separate object, so none of it travels in the card list payloads. */
-function cardDetails(language: Language): Promise<Record<string, CardDetails>> {
-	return catalogueObject(`${CATALOGUES[language].tables.cards}:details`, details => details, true);
-}
-
-/** Each card's twin page paths in the other catalogues, precomputed by the publisher. Only the card's own language is ever read for a lookup. */
+/** Each card's twin page paths in the other catalogues, precomputed by the publisher: the alternates of the card sitemaps. */
 function cardVersions(language: Language): Promise<CardVersions> {
 	return catalogueObject(`${CATALOGUES[language].tables.cards}:versions`, versions => versions, true);
 }
@@ -105,89 +99,12 @@ export async function getRandomCard(): Promise<(CardLink & { cardCode: string })
 	return cards[Math.floor(Math.random() * cards.length)] ?? null;
 }
 
-interface SlugIndex {
-	bySlug: Map<string, Card>;
-	/** `set-number` of the slug, only for a card that has both parts, so a URL with a wrong or stale name part still finds its card. */
-	byTail: Map<string, Card>;
-}
-
-/** Keyed on the memoized card list, so the index is rebuilt exactly when `catalogueObject` hands out a fresh one. */
-const slugIndexes = new WeakMap<object, unknown>();
-
-/**
- * A slug depends only on the card's own fields, so two different cards can share one only when their name, set and number are alike.
- * The card with the lowest `cardCode` keeps the slug, which makes the pick the same on every isolate.
- */
-function keepLowest(index: Map<string, Card>, key: string, card: Card): boolean {
-	const kept = index.get(key);
-	if (!kept || card.cardCode < kept.cardCode) index.set(key, card);
-
-	return kept !== undefined && kept.cardCode !== card.cardCode;
-}
-
-const slugIndex = (language: Language, cards: Card[]): SlugIndex => memoizedOn(slugIndexes, [cards], () => {
-	const index: SlugIndex = { bySlug: new Map(), byTail: new Map() };
-	const setSlugs = new Map<string, string>();
-	let collisions = 0;
-
-	for (const card of cards) {
-		const parts = cardSlugParts(card, language, setSlugs);
-		if (keepLowest(index.bySlug, parts.filter(Boolean).join('-'), card)) collisions++;
-
-		const [, set, number] = parts;
-		if (set && number) keepLowest(index.byTail, `${set}-${number}`, card);
-	}
-
-	if (collisions) console.warn(`${CATALOGUES[language].tables.cards}: ${collisions} card slugs shared by several cards`);
-
-	return index;
-});
-
 const cardIndexMemo = new WeakMap<object, unknown>();
 
-/** Keyed on the memoized list like `slugIndexes`, so the map goes with a refreshed table (rule 2). For a read that resolves many codes without a scan each. */
+/** Keyed on the memoized list, so the map goes with a refreshed table (rule 2). For a read that resolves many codes without a scan each. */
 export async function getCardIndex(language: Language): Promise<ReadonlyMap<string, Card>> {
 	const cards = await getCards(language);
 	return memoizedOn(cardIndexMemo, [cards], () => new Map(cards.map(card => [card.cardCode, card])));
-}
-
-/** A card name has a handful of words, so a slug is never searched past this many leading tokens: a crafted URL stays cheap. */
-const MAX_SLUG_NAME_TOKENS = 32;
-
-/**
- * The card a URL slug names. The request slug is compared in NFC and lowercase, since a Japanese slug reaches the server percent-encoded in either
- * normalization form. A slug that misses (the name was renamed, or typed wrong) retries with its leading words dropped until `set-number` hits.
- * Only a tail that is a real `set-number` matches, never a lone number or set, so a junk URL does not redirect to a card.
- * `canonical` is the card's own slug: the caller redirects to it when it differs from the one requested.
- */
-export async function findCardBySlug(language: Language, slug: string): Promise<{ canonical: string; card: Card; } | null> {
-	const { bySlug, byTail } = slugIndex(language, await getCards(language));
-	const wanted = slug.normalize('NFC').toLowerCase();
-	const parts = wanted.split('-');
-
-	let card = bySlug.get(wanted);
-	for (let start = 1; !card && start <= MAX_SLUG_NAME_TOKENS && start < parts.length - 1; start++) card = byTail.get(parts.slice(start).join('-'));
-
-	return card ? { canonical: cardSlug(card, language), card } : null;
-}
-
-/** A card's URL fields by code, from the memoized card list: the legacy `/card/<cardCode>` redirect. */
-export async function findCardLinkByCode(language: Language, cardCode: string): Promise<(CardLink & { cardCode: string }) | null> {
-	const card = (await getCardIndex(language)).get(cardCode);
-	return card ? { cardCode: card.cardCode, localId: card.localId, name: card.name, setId: card.setId, setName: card.setName } : null;
-}
-
-/**
- * One card with the details only its own page reads (`hp`, `stage`, `regulationMark`, `tcgdexId`). The list card keeps `hp` and `stage` only when it has
- * no scan, so they come from the details for every card. A new object: the list card is memoized and shared with every request and the grid payloads.
- * The list and the details can come from two manifests during a refresh, so a card the details lack gets empty ones.
- */
-export async function getCardDetails(language: Language, cardCode: string): Promise<Card | null> {
-	const [index, details] = await Promise.all([getCardIndex(language), cardDetails(language)]);
-	const card = index.get(cardCode);
-	if (!card) return null;
-
-	return withDetails(card, details[cardCode] ?? [null, '', '', '']);
 }
 
 /** What a card page reads: the shown card with its details, its print group and its record, which carries the neighbours and the twin paths. */
@@ -282,11 +199,11 @@ export async function getSets(language: Language = 'en'): Promise<Set[]> {
 	return catalogueObject(CATALOGUES[language].tables.sets, rows => rows.map(set => toSet(set, files)));
 }
 
-/** Keyed on the memoized set list, like `slugIndexes`. */
+/** Keyed on the memoized set list, so the index is rebuilt exactly when `catalogueObject` hands out a fresh one. */
 const setSlugIndexes = new WeakMap<object, unknown>();
 
 /**
- * The set a URL slug names, compared in NFC and lowercase like `findCardBySlug`. Set slugs are unique in the three catalogues (`verify` and `check` fail on a
+ * The set a URL slug names, compared in NFC and lowercase like the card page load. Set slugs are unique in the three catalogues (`verify` and `check` fail on a
  * duplicate; the two Japanese sets named "レイジングサーフ" differ by set id), but the earliest `releaseDate` keeps a slug two sets would share,
  * so the pick never depends on the order the table is read in.
  * `canonical` is the set's own slug: the caller redirects to it when it differs from the one requested.
