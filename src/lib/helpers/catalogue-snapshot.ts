@@ -11,7 +11,8 @@ export const MANIFEST_KEY = 'manifest.json';
 
 export type CardPageFamily = `${CardTable}:${'codes' | 'pages' | 'prints'}`;
 
-export type CatalogueObjectName = CardTable | PriceTable | SetTable | CardPageFamily | `${CardTable}:details` | `${CardTable}:tails` | `${CardTable}:versions` | 'pokemons' | 'types';
+/** Only the English and French card sitemaps read a `:versions` object, for their alternates, so the Japanese one is not published. */
+export type CatalogueObjectName = CardTable | PriceTable | SetTable | CardPageFamily | `${CardTable}:tails` | `${Exclude<CardTable, 'jp_cards'>}:versions` | 'pokemons' | 'types';
 
 export interface PublishedObject {
 	bytes: number;
@@ -31,7 +32,7 @@ export interface PublishSummary extends CatalogueManifest {
 	written: CatalogueObjectName[];
 }
 
-/** `cards:details` -> `cards-details/3f2a9c0d1e4b5a6c7d8e9f0a1b2c3d4e.json.gz`: one prefix per name, so a key never matches another name's prefix. */
+/** `cards:tails` -> `cards-tails/3f2a9c0d1e4b5a6c7d8e9f0a1b2c3d4e.json.gz`: one prefix per name, so a key never matches another name's prefix. */
 export const objectKey = (name: CatalogueObjectName, hash: string): string => `${name.replace(':', '-')}/${hash}.json.gz`;
 
 /** FNV-1a over UTF-16 code units, as an unsigned 32-bit number: it places a card page in its bucket and keys the share image versions. */
@@ -127,7 +128,7 @@ export interface TypeRow {
 }
 
 /**
- * What a card page reads beyond the list row, by `cardCode`, in a separate object so it stays out of every card list payload.
+ * What a card page reads beyond the list row, in the card's `CardRecord` so it stays out of every card list payload.
  * `null` hp and `''` for a missing string, like `toCard` reads them. `hp` and `stage` are stored for every card: the published list row carries
  * them too, but the list card `toCard` maps from it drops them on a card with a scan.
  */
@@ -165,8 +166,7 @@ export type FamilyEntry<N extends CardPageFamily> =
 export type RawObject<N extends CatalogueObjectName> =
 	N extends CardTable ? CardListRow[] : N extends PriceTable ? PriceRow[] : N extends SetTable ? SetRow[]
 	: N extends CardPageFamily ? Record<string, FamilyEntry<N>> : N extends `${string}:tails` ? Record<string, string>
-	: N extends `${string}:details` ? Record<string, CardDetails> : N extends `${string}:versions` ? CardVersions
-	: N extends 'pokemons' ? Pokemon[] : TypeRow[];
+	: N extends `${string}:versions` ? CardVersions : N extends 'pokemons' ? Pokemon[] : TypeRow[];
 
 /** The first 16 bytes of the SHA-256 of `raw`, in hex (32 chars): it names an R2 object and is the ETag of a payload. */
 export async function contentHash(raw: Uint8Array<ArrayBuffer>): Promise<string> {

@@ -63,7 +63,7 @@ export async function getCards(language: Language = 'en'): Promise<Card[]> {
 }
 
 /** Each card's twin page paths in the other catalogues, precomputed by the publisher: the alternates of the card sitemaps. */
-function cardVersions(language: Language): Promise<CardVersions> {
+function cardVersions(language: 'en' | 'fr'): Promise<CardVersions> {
 	return catalogueObject(`${CATALOGUES[language].tables.cards}:versions`, versions => versions, true);
 }
 

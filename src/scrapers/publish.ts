@@ -43,7 +43,7 @@ const PUT_BATCH = 6;
 
 type CardPublishRow = CardListRow & {regulation_mark: string | null; tcgdex_id: string | null; twin_tcgdex_id?: string | null};
 
-/** The only part of a language's card table that outlives its pass: the twin paths the `:versions` objects are built from, and the details its card pages need. */
+/** The only part of a language's card table that outlives its pass: the links its twins are found by, and the details its card pages need. */
 interface CardPass {
 	/** Each card's `CardDetails`, which its language's card page records carry. */
 	details: Record<string, CardDetails>;
@@ -81,7 +81,7 @@ class Publisher {
 
 	constructor(private readonly supabase: SupabaseClient, private readonly bucket: R2Bucket) {}
 
-	/** An empty table throws and the previous manifest stays: it means a wiped or unreachable database. The derived `:details`, `:versions` and `:tails` can be empty. */
+	/** An empty table throws and the previous manifest stays: it means a wiped or unreachable database. The derived `:versions` and `:tails` can be empty. */
 	private async put<N extends Exclude<CatalogueObjectName, CardPageFamily>>(name: N, value: RawObject<N>, rows: number): Promise<void> {
 		if (!rows && !name.includes(':')) throw new Error(`${name} has no row, the previous snapshot stays`);
 
@@ -141,7 +141,7 @@ class Publisher {
 	}
 
 	/**
-	 * Builds and writes the card page families of one language, and its `:versions`. It reads the card list, prices and sets back from the bucket,
+	 * Builds and writes the card page families of one language, and the `:versions` its sitemap reads. It reads the card list, prices and sets back from the bucket,
 	 * where this run just put them, instead of keeping them from the first pass or reading the database again: the first pass holds one table at a time,
 	 * and holding three languages' rows until every language's link map exists would hold three catalogues in the 128 MB of the isolate.
 	 * The rows go straight into the builder, which keeps its own mapped copy, and each family is built inside its `putFamily` call so only one is alive at a time.
@@ -149,7 +149,7 @@ class Publisher {
 	private async publishCardPages(lang: Language, pass: CardPass, passes: ReadonlyMap<Language, CardPass>, pokemons: Pokemon[]): Promise<void> {
 		const {cards, prices, sets} = CATALOGUES[lang].tables;
 		const versions = versionsOf(lang, passes);
-		await this.put(`${cards}:versions`, versions, Object.keys(versions).length);
+		if (cards !== 'jp_cards') await this.put(`${cards}:versions`, versions, Object.keys(versions).length);
 
 		const buckets = new CardPageBuckets(lang, {
 			cards: await this.readBack(cards),
@@ -169,7 +169,7 @@ class Publisher {
 	}
 
 	/**
-	 * Publishes the card list and its details in one pass over the table, and returns the links the versions need.
+	 * Publishes the card list in one pass over the table, and returns the details and the links the card pages need.
 	 * The name order stays although the grid sorts again in the browser: every stable sort and first-match loop downstream breaks its ties on it
 	 * (price ties in the grid and the share images, the sitemap page boundaries, `bestCardByPokemon`, the import index, the search ranking).
 	 * Each card table has a `(name, card_code)` index for it: without one every page sorts the whole table into a temp file.
@@ -203,7 +203,6 @@ class Publisher {
 		}
 
 		await this.put(table, list, list.length);
-		await this.put(`${table}:details`, details, list.length);
 		return pass;
 	}
 
