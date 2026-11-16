@@ -1,5 +1,15 @@
 import { env, waitUntil } from 'cloudflare:workers';
-import { type CatalogueManifest, type CatalogueObjectName, MANIFEST_KEY, type PublishedObject, type RawObject } from '#helpers/catalogue-snapshot.ts';
+import {
+	bucketKey,
+	bucketOf,
+	type CardPageFamily,
+	type CatalogueManifest,
+	type CatalogueObjectName,
+	type FamilyEntry,
+	MANIFEST_KEY,
+	type PublishedObject,
+	type RawObject,
+} from '#helpers/catalogue-snapshot.ts';
 
 /**
  * Memoization for the catalogue objects the scraper side publishes to R2 (`CATALOGUE`). A `manifest.json` names the current object of each
@@ -13,10 +23,12 @@ import { type CatalogueManifest, type CatalogueObjectName, MANIFEST_KEY, type Pu
  *
  * The manifest is the only mutable object: an isolate asks for it at most every `MANIFEST_CHECK_MS`, through the colo cache.
  *
- * The isolate has 128 MB, and a catalogue held twice (old and new) while it re-parses overflowed it. A refresh of a `large` object (cards, prices, their
- * details and versions) drops the old value before parsing the new one and waits for the large refresh before it, so only one re-parses at a time; a
+ * The isolate has 128 MB, and a catalogue held twice (old and new) while it re-parses overflowed it. A refresh of a `large` object (cards, prices,
+ * versions) drops the old value before parsing the new one and waits for the large refresh before it, so only one re-parses at a time; a
  * refresh that finds another key of the same object in flight waits for it too. A cold load and a small object run at once. Memos derived from an
  * object are keyed on it with `memoizedOn`, so none of them keeps a replaced object alive.
+ *
+ * The card page buckets (`readBucket`) go through the colo cache and R2 only, one read per bucket and never into the module-scope map.
  *
  * No read retries, in any layer: one attempt per layer, then the failure reaches the page. Retries from every colo turned a slow database into an
  * outage, and a failed manifest refresh keeps serving the previous snapshot instead.
@@ -27,7 +39,10 @@ export const CACHE_ORIGIN = 'https://catalogue.internal';
 /** A refresh waits at most this long for the one before it, so a stuck read cannot block every later refresh. */
 const CHAIN_WAIT_MS = 20_000;
 
-/** An isolate trusts its manifest this long, and the colo cache holds it the same time, so a publish reaches every isolate within about twice this delay. */
+/**
+ * An isolate trusts its manifest this long, and the colo cache holds it the same time, so a publish reaches every isolate within about twice this delay.
+ * A site build that reads an object name the previous manifest lacks is deployed only once that delay has passed since the publish that added it.
+ */
 const MANIFEST_CHECK_MS = 5 * 60_000;
 const MANIFEST_READ_MS = 3000;
 
@@ -135,11 +150,19 @@ export async function catalogueManifest(): Promise<CatalogueManifest> {
 	return manifestInFlight;
 }
 
-/** The manifest entry of `name`: the one lookup `catalogueObject` and the row counts share. */
-export async function manifestObject(name: CatalogueObjectName): Promise<PublishedObject> {
-	const published = (await catalogueManifest()).objects[name];
+/**
+ * The entry of `name` in `manifest`: a name it lacks means the site runs ahead of the publish, or of the manifest the colo still holds from before it,
+ * so the read fails instead of guessing a key.
+ */
+function publishedIn(manifest: CatalogueManifest, name: CatalogueObjectName): PublishedObject {
+	const published = manifest.objects[name];
 	if (!published) throw new Error(`The catalogue manifest has no ${name} object`);
 	return published;
+}
+
+/** The manifest entry of `name`: the one lookup `catalogueObject` and the row counts share. */
+export async function manifestObject(name: CatalogueObjectName): Promise<PublishedObject> {
+	return publishedIn(await catalogueManifest(), name);
 }
 
 const inflate = <T>(blob: Blob): Promise<T> => new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).json<T>();
@@ -170,10 +193,21 @@ async function readObject<T>(key: string): Promise<T> {
 }
 
 /**
+ * The entry of `key` in the bucket `bucketOf(key)` of a card page family, `undefined` when the family has none. The caller passes the manifest it already
+ * holds, so the reads of one page (the record, then its print group) all come from one publish.
+ * A bucket is parsed per call and never memoized in the isolate: it parses in well under a millisecond, the colo cache already holds its bytes, and a memo
+ * would grow back into the whole family. `key` is a slug or a code taken from a URL, so `Object.hasOwn` keeps `constructor` and `__proto__` a miss.
+ */
+export async function readBucket<N extends CardPageFamily>(manifest: CatalogueManifest, name: N, key: string): Promise<FamilyEntry<N> | undefined> {
+	const bucket = await readObject<Record<string, FamilyEntry<N>>>(bucketKey(publishedIn(manifest, name).key, bucketOf(key)));
+	return Object.hasOwn(bucket, key) ? bucket[key] : undefined;
+}
+
+/**
  * Reads the object `name` through the three layers, fetching it only when the memo and the colo cache miss. A memoized value of another key counts
  * as a miss. `large` marks the objects whose refreshes are chained one after the other (see the header). `map` turns the parsed JSON into the app shape.
  */
-export async function catalogueObject<N extends CatalogueObjectName, T>(name: N, map: (raw: RawObject<N>) => T, large = false): Promise<T> {
+export async function catalogueObject<N extends Exclude<CatalogueObjectName, CardPageFamily>, T>(name: N, map: (raw: RawObject<N>) => T, large = false): Promise<T> {
 	const { key } = await manifestObject(name);
 	requested.set(name, key);
 
