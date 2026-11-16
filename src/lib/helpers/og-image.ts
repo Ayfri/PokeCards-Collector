@@ -1,3 +1,4 @@
+import { fnv1a } from '#helpers/catalogue-snapshot.ts';
 import type { Catalogue, Language } from '#helpers/catalogues.ts';
 import { formatEuros } from '#helpers/format.ts';
 import type { Card, Image, Set } from '#lib/types.js';
@@ -21,11 +22,7 @@ export type OgTarget =
 	| { kind: OgUserKind; username: string };
 
 /** FNV-1a, base 36: a cache key needs to change with its input, not to resist collisions on purpose. */
-function shortHash(input: string): string {
-	let hash = 0x811c9dc5;
-	for (let index = 0; index < input.length; index++) hash = Math.imul(hash ^ input.charCodeAt(index), 0x01000193);
-	return (hash >>> 0).toString(36);
-}
+const shortHash = (input: string): string => fnv1a(input).toString(36);
 
 function ogPath(target: OgTarget): string {
 	switch (target.kind) {

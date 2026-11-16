@@ -1,5 +1,5 @@
 import type { Card, Pokemon, PriceData, Set } from '#lib/types.js';
-import type { CardDetails, CardListRow, CardVersions, PriceRow, SetRow } from '#helpers/catalogue-snapshot.ts';
+import { type CardDetails, type CardListRow, type CardVersions, pricesByCardCode, type SetRow, toCard, withDetails } from '#helpers/catalogue-snapshot.ts';
 import { catalogueObject, manifestObject } from '#helpers/data-cache.ts';
 import { CATALOGUES, type Language, type LanguagePaths, LANGUAGES } from '#helpers/catalogues.ts';
 import { type CardLink, cardPath, cardSlug, cardSlugParts, memoizedOn, setPath, setsById, setSlug } from '#helpers/card-utils.ts';
@@ -8,57 +8,6 @@ import setTwinsJson from '#scrapers/tcgdex/jp-set-twins.json' with { type: 'json
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 const SET_TWINS: Record<'en' | 'ja', Partial<Record<string, string>>> = setTwinsJson;
-
-function toCard(card: CardListRow): Card {
-	return {
-		artist: card.artist || '',
-		cardCode: card.card_code,
-		cardMarketUpdatedAt: card.card_market_updated_at || '',
-		cardMarketUrl: card.card_market_url || '',
-		image: card.image || '',
-		localId: card.local_id || '',
-		name: card.name,
-		rarity: card.rarity || '',
-		setId: card.set_id || '',
-		setName: card.set_name || '',
-		/** Trainers and Energy have no Pokédex id, so they carry no `void 0` key. */
-		...(card.pokemon_id != null && { pokemonNumber: card.pokemon_id }),
-		/** Only a card drawn as a plate shows its HP, so the tiles with a scan skip it: 1251 numbers in the English grid payload instead of 17941. */
-		...(!card.image && card.hp != null && { hp: card.hp }),
-		/** The plate names the stage (`Basic`, `Stage1`) in its name bar like a real card, so only the cards drawn as plates carry it. */
-		...(!card.image && card.stage && { stage: card.stage }),
-		/** A card with a scan never draws its plate, so a stale borrowed artwork (the scan arrived after the CLI stored it) stays off the object. */
-		...(!card.image && card.art_image && { artImage: card.art_image, ...(card.art_source && { artSource: card.art_source }) }),
-		/** Only Trainer and Energy cards have one, so the 17k Pokémon carry no empty key. */
-		...(card.subtype && { subtype: card.subtype }),
-		supertype: card.supertype || '',
-		types: card.types || '',
-	};
-}
-
-const PRICE_COLUMNS: [column: Exclude<keyof PriceRow, 'card_code'>, key: keyof PriceData][] = [
-	['simple', 'simple'],
-	['low', 'low'],
-	['trend', 'trend'],
-	['avg1', 'avg1'],
-	['avg7', 'avg7'],
-	['avg30', 'avg30'],
-	['reverse_simple', 'reverseSimple'],
-	['reverse_low', 'reverseLow'],
-	['reverse_trend', 'reverseTrend'],
-	['reverse_avg1', 'reverseAvg1'],
-	['reverse_avg7', 'reverseAvg7'],
-	['reverse_avg30', 'reverseAvg30'],
-];
-
-/** A null column leaves its key off the record: devalue writes an undefined one as `void 0` into every document that carries prices. */
-function toPrice(price: PriceRow): PriceData {
-	const data: PriceData = {};
-	for (const [column, key] of PRICE_COLUMNS) {
-		if (price[column] !== null) data[key] = price[column];
-	}
-	return data;
-}
 
 let staticFiles: Promise<ReadonlySet<string>> | undefined;
 
@@ -227,9 +176,7 @@ export async function getCardDetails(language: Language, cardCode: string): Prom
 	const card = index.get(cardCode);
 	if (!card) return null;
 
-	const [hp, stage, regulationMark, tcgdexId] = details[cardCode] ?? [null, '', '', ''];
-	/** A null HP stays off the object like the other optional keys: devalue writes an undefined one as `void 0`. */
-	return { ...card, ...(hp != null && { hp }), regulationMark, stage, tcgdexId };
+	return withDetails(card, details[cardCode] ?? [null, '', '', '']);
 }
 
 /**
@@ -271,14 +218,6 @@ export async function countCards(language: Language): Promise<number> {
 
 export async function getPrices(language: Language = 'en'): Promise<Record<string, PriceData>> {
 	return catalogueObject(CATALOGUES[language].tables.prices, pricesByCardCode, true);
-}
-
-function pricesByCardCode(rows: PriceRow[]): Record<string, PriceData> {
-	const pricesObject: Record<string, PriceData> = {};
-	for (const price of rows) {
-		pricesObject[price.card_code] = toPrice(price);
-	}
-	return pricesObject;
 }
 
 export async function getSets(language: Language = 'en'): Promise<Set[]> {

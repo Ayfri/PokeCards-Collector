@@ -1,4 +1,4 @@
-import type {CardListRow, CatalogueManifest, PriceRow, PublishSummary, SetRow} from '#helpers/catalogue-snapshot.ts';
+import {type CardListRow, type CatalogueManifest, type PriceRow, type PublishSummary, readGzipJson, type SetRow} from '#helpers/catalogue-snapshot.ts';
 import {CATALOGUES, type Language, LANGUAGES} from '#helpers/catalogues.ts';
 import type {Pokemon} from '#lib/types.js';
 
@@ -77,25 +77,18 @@ const EMOJI = {
 /** A plain space, not `toLocaleString`: French puts a narrow no-break space there. */
 const format = (value: number): string => String(value).replace(/\B(?=(\d{3})+$)/g, ' ');
 
-/** A missing object throws: the manifest names it, so a hole means a collected or never written object. */
-async function readTable<T>(bucket: R2Bucket, key: string): Promise<T[]> {
-	const object = await bucket.get(key);
-	if (!object) throw new Error(`${key} is not in the bucket`);
-	return await new Response(object.body.pipeThrough(new DecompressionStream('gzip'))).json<T[]>();
-}
-
 async function readFacts(bucket: R2Bucket, manifest: CatalogueManifest, lang: Language): Promise<LanguageFacts> {
 	const {cards, prices, sets} = CATALOGUES[lang].tables;
 	const facts: LanguageFacts = {artists: new Set(), cards: new Set(), images: new Set(), pokemon: new Set(), prices: new Set(), sets: new Map()};
 
-	for (const {artist, card_code, image, pokemon_id} of await readTable<CardListRow>(bucket, manifest.objects[cards].key)) {
+	for (const {artist, card_code, image, pokemon_id} of await readGzipJson<CardListRow[]>(bucket, manifest.objects[cards].key)) {
 		facts.cards.add(card_code);
 		if (image) facts.images.add(card_code);
 		if (artist) facts.artists.add(artist);
 		if (pokemon_id !== null) facts.pokemon.add(pokemon_id);
 	}
-	for (const {card_code} of await readTable<PriceRow>(bucket, manifest.objects[prices].key)) facts.prices.add(card_code);
-	for (const {name, set_id} of await readTable<SetRow>(bucket, manifest.objects[sets].key)) if (set_id) facts.sets.set(set_id, name);
+	for (const {card_code} of await readGzipJson<PriceRow[]>(bucket, manifest.objects[prices].key)) facts.prices.add(card_code);
+	for (const {name, set_id} of await readGzipJson<SetRow[]>(bucket, manifest.objects[sets].key)) if (set_id) facts.sets.set(set_id, name);
 
 	return facts;
 }
@@ -138,7 +131,7 @@ async function reportCatalogue(bucket: R2Bucket, manifest: CatalogueManifest, pr
 	const languages = Object.fromEntries(reports) as Record<Language, LanguageReport>;
 	const wanted = new Set(reports.flatMap(([, report]) => report.newPokemon));
 	const pokemonNames = new Map<number, string>();
-	if (wanted.size) for (const {id, name} of await readTable<Pokemon>(bucket, manifest.objects.pokemons.key)) if (wanted.has(id)) pokemonNames.set(id, name);
+	if (wanted.size) for (const {id, name} of await readGzipJson<Pokemon[]>(bucket, manifest.objects.pokemons.key)) if (wanted.has(id)) pokemonNames.set(id, name);
 
 	return {languages, pokemonNames};
 }
