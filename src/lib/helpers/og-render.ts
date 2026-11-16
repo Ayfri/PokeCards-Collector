@@ -33,7 +33,7 @@ import { formatOgEuros, OG_HEIGHT, OG_WIDTH, type OgPage, ogPrice, type OgTarget
 import { ownedTotals } from '#helpers/owned-cards.ts';
 import { RARITY_SYMBOLS, type RarityTone } from '#helpers/rarity-symbols.ts';
 import { SET_IMAGE_DIR } from '#helpers/set-images.ts';
-import { countCards, getCardDetails, getCards, getCatalogue, getOwnedCards, getPrices, getSets } from '#helpers/catalogue-data.ts';
+import { countCards, getCardPageByCode, getCards, getCatalogue, getOwnedCards, getPrices, getSets } from '#helpers/catalogue-data.ts';
 import { RARITY_SHAPES, TYPE_SYMBOLS } from '#helpers/tcg-symbols.ts';
 import { getProfileByUsername } from '#lib/services/profiles.ts';
 import { supabase } from '#lib/supabase.ts';
@@ -367,15 +367,16 @@ function plate(card: Card, height: number): Node {
 }
 
 /**
- * The card's name, its set with the logo, its flag, energy types and rarity, and the scan, from the memoized catalogue snapshots.
- * No price (see `cardOgVersion`), so a render never reads the price table.
+ * The card's name, its set with the logo, its flag, energy types and rarity, and the scan. The card and its set come from the card page buckets,
+ * so no catalogue table is read. No price (see `cardOgVersion`), so a render never reads the price table.
  */
 async function cardImage(language: Language, code: string, state: RenderState): Promise<Node | null> {
-	const [card, sets] = await Promise.all([getCardDetails(language, code), getSets(language)]);
-	if (!card) return null;
+	const page = await getCardPageByCode(language, code);
+	if (!page) return null;
 
+	const { card } = page;
 	state.scanless = !card.image;
-	const set = sets.find(entry => entry.setId === card.setId);
+	const set = page.group.sets.find(entry => entry.setId === card.setId);
 	const number = card.localId && !borrowsScan(card, language) ? formatCardNumber(card.localId, set?.printedTotal) : '';
 	const types = card.types.split(',').map(type => type.trim()).filter(Boolean);
 	const rarity = card.rarity ? raritySymbol(card.rarity, 30) : null;

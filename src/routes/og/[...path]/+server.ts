@@ -1,6 +1,6 @@
 import { error, redirect } from '@sveltejs/kit';
 import { waitUntil } from 'cloudflare:workers';
-import { getCardIndex } from '#helpers/catalogue-data.ts';
+import { getCardPageByCode } from '#helpers/catalogue-data.ts';
 import { isLanguage } from '#helpers/catalogues.ts';
 import { edgeCache } from '#helpers/data-cache.ts';
 import { OG_PAGES, OG_REVISION, type OgPage, type OgTarget } from '#helpers/og-image.ts';
@@ -46,7 +46,7 @@ async function mustRender(target: OgTarget, hit: Response): Promise<boolean> {
 	if (target.kind !== 'card' || !hit.headers.has('x-og-scanless')) return false;
 
 	/** A failed catalogue read serves the hit, like a failed render does. */
-	return getCardIndex(target.language).then(index => Boolean(index.get(target.code)?.image), () => false);
+	return getCardPageByCode(target.language, target.code).then(page => Boolean(page?.card.image), () => false);
 }
 
 const withMaxAge = (response: Response, seconds: number): Response => {
@@ -65,7 +65,7 @@ const withMaxAge = (response: Response, seconds: number): Response => {
  *   - it is past its refresh age, 3 days for a card or set and an hour for the others;
  *   - or it is a card drawn without its own scan and the catalogue holds one now, whatever its age.
  * - The `v` is never checked against the data. A forged one never adds an entry and costs at most one render per path and refresh age in a colo,
- *   plus one read of that language's memoized card list on a scanless hit. The put runs in `waitUntil`, so concurrent requests can each render
+ *   plus three bucket reads on a scanless hit. The put runs in `waitUntil`, so concurrent requests can each render
  *   before the entry lands.
  * - A refresh that finds nothing (the card or set is gone) deletes the entry and answers a 404.
  * - A refresh that throws, or whose image misses a scan or the fallback font, serves the hit for 5 minutes instead of a 500 or a broken image, and
