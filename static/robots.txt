@@ -42,6 +42,7 @@ User-agent: Amazonbot
 User-agent: PetalBot
 User-agent: Bytespider
 User-agent: meta-externalagent
+User-agent: meta-webindexer
 Allow: /
 Disallow: /og/
 Disallow: /api/
