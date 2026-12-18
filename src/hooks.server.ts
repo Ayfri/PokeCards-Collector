@@ -10,17 +10,21 @@ import type { UserProfile } from '#lib/types.js';
 import { SUPABASE_DB_OPTIONS } from '#src/constants.ts';
 
 /**
- * Routes whose HTML depends only on the path and the catalogue: their loads read no session, cookie, header, query string, clock or randomness,
- * so one render serves every visitor without a session. A route that draws anything per visitor must not be listed.
+ * Routes whose response depends only on the path and the catalogue for a visitor without a session: their loads read no cookie, header, query string,
+ * clock or randomness, so one render serves all of those visitors. `/trainers` reads `locals.user`, which is always null on a cached render.
  */
 const CACHED_ROUTES = new Set([
 	'/[[grid=catalogueGrid]]/sets',
 	'/[[grid=catalogueGrid]]/sets/[setSlug]',
 	'/[card=cardPage]/[slug]',
+	'/[sitemap=cardSitemap]/[page]',
+	'/sitemap-pages.xml',
+	'/sitemap.xml',
+	'/trainers',
 ]);
 
-/** A publish changes the cache key long before this: the age only bounds how long a colo keeps a page. */
-const HTML_MAX_AGE = 86_400;
+/** A publish changes the cache key long before this: the age only bounds how long a colo keeps a response. */
+const CACHE_MAX_AGE = 86_400;
 
 /**
  * Endpoints that never read `locals.user`, `locals.profile` or `locals.supabase`, so they skip the `auth.getUser()` round
@@ -48,11 +52,11 @@ const PUBLIC_ROUTES = new Set([
 const hasSession = (event: RequestEvent): boolean => event.cookies.getAll().some(({ name }) => name.startsWith('sb-'));
 
 /**
- * The cache key of a page a visitor without a session may be served from the colo cache, or `null` when the request must render. The key holds the
+ * The cache key of a response a visitor without a session may be served from the colo cache, or `null` when the request must render. The key holds the
  * build version, since a stored document names the hashed files of its build and a later deploy removes them, and the catalogue's `publishedAt`,
- * since the page is built from it. A page rendered from an older catalogue or build is never read again, whatever its age.
+ * since the response is built from it. One rendered from an older catalogue or build is never read again, whatever its age.
  */
-async function htmlCacheKey(event: RequestEvent, session: boolean): Promise<Request | null> {
+async function responseCacheKey(event: RequestEvent, session: boolean): Promise<Request | null> {
 	if (event.request.method !== 'GET' || event.isDataRequest || event.isSubRequest || event.url.search !== '') return null;
 	if (!CACHED_ROUTES.has(event.route.id ?? '') || session) return null;
 
@@ -60,7 +64,7 @@ async function htmlCacheKey(event: RequestEvent, session: boolean): Promise<Requ
 		const { publishedAt } = await catalogueManifest();
 		/** SvelteKit decodes the params, so every percent-encoding of one path renders the same page and has to share one entry. */
 		const path = encodeURI(decodeURI(event.url.pathname));
-		return new Request(`${CACHE_ORIGIN}/html/${version}/${encodeURIComponent(publishedAt)}/${event.url.host}${path}`);
+		return new Request(`${CACHE_ORIGIN}/routes/${version}/${encodeURIComponent(publishedAt)}/${event.url.host}${path}`);
 	} catch {
 		/** A manifest failure or a malformed percent sequence: the render hits the same failure and reports it. */
 		return null;
@@ -69,7 +73,7 @@ async function htmlCacheKey(event: RequestEvent, session: boolean): Promise<Requ
 
 export const handle: Handle = async ({ event, resolve }) => {
 	const session = hasSession(event);
-	const cacheKey = await htmlCacheKey(event, session);
+	const cacheKey = await responseCacheKey(event, session);
 	const stored = cacheKey && await edgeCache().match(cacheKey).catch(() => undefined);
 
 	if (stored) {
@@ -123,9 +127,9 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 	const response = await resolve(event);
 
-	if (cacheKey && response.status === 200 && !response.headers.has('set-cookie') && !response.headers.has('cache-control') && response.headers.get('content-type')?.startsWith('text/html')) {
+	if (cacheKey && response.status === 200 && !response.headers.has('set-cookie') && !response.headers.has('cache-control')) {
 		const headers = new Headers(response.headers);
-		headers.set('cache-control', `public, max-age=${HTML_MAX_AGE}`);
+		headers.set('cache-control', `public, max-age=${CACHE_MAX_AGE}`);
 		/** The body is read to its end before the store: a load that streams a promise can still set `degraded` after the headers left. */
 		keepAlive(response.clone().arrayBuffer().then(body => event.locals.degraded ? undefined : edgeCache().put(cacheKey, new Response(body, { headers }))));
 	}

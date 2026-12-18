@@ -25,13 +25,9 @@ function xmlEscape(value: string): string {
 /** Sitemaps are capped at 50 000 URLs each; cards are chunked well below that so a file stays quick to fetch. */
 export const SITEMAP_CHUNK = 20_000;
 
-export function sitemapResponse(body: string, maxAge = 3600): Response {
-	return new Response(body, {
-		headers: {
-			'cache-control': `public, max-age=${maxAge}, stale-while-revalidate=86400`,
-			'content-type': 'application/xml; charset=utf-8',
-		},
-	});
+/** No `cache-control`: it caches nothing on a Worker route, and the colo cache of `hooks.server.ts` skips a response that carries one. */
+export function sitemapResponse(body: string): Response {
+	return new Response(body, { headers: { 'content-type': 'application/xml; charset=utf-8' } });
 }
 
 /** The English and French pages of one card, as the alternates both entries carry. */
