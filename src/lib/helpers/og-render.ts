@@ -235,7 +235,6 @@ function canvas(width: number, content: Node[], visual: Node | ((room: number) =
 			}),
 			container({ children: [typeof visual === 'function' ? visual(room) : visual], tw: 'flex flex-1 items-center justify-center pr-[48px]' }),
 		],
-		style: { fontFamily: FONT_FAMILIES.map(name => `'${name}'`).join(', ') },
 		tw: 'relative flex h-full w-full bg-black text-white',
 	});
 }
@@ -297,16 +296,22 @@ function ranked(cards: Card[], prices: Record<string, PriceData>): Ranked[] {
 }
 
 /**
- * A scan from the CDN, headers and bytes. A 4xx is a scan that does not exist (`null`); a network error, a timeout, a 5xx or a body that dies is retried
- * once, then `undefined`. The timeout covers the whole download of each attempt, and it never rejects, so one slow candidate cannot fail the render.
- * TCGdex drops the odd request under a burst (5 of 5 fan scans once failed locally).
+ * A CDN error page can come with status 200, and the renderer leaves out bytes it cannot decode with only a warning, so a success that is not an
+ * `image/*` counts as a failed download, not as an image.
+ */
+const isImage = (response: Response): boolean => !!response.headers.get('content-type')?.startsWith('image/');
+
+/**
+ * A scan from the CDN, headers and bytes. A 4xx is a scan that does not exist (`null`); a network error, a timeout, a 5xx, a success that is not an
+ * image or a body that dies is retried once, then `undefined`. The timeout covers the whole download of each attempt, and it never rejects, so one
+ * slow candidate cannot fail the render. TCGdex drops the odd request under a burst (5 of 5 fan scans once failed locally).
  */
 async function fetchScan(src: string, signal: AbortSignal): Promise<ImageSource | null | undefined> {
 	const attempt = async (): Promise<ImageSource | null> => {
 		const response = await fetch(src, { signal: AbortSignal.any([signal, AbortSignal.timeout(IMAGE_TIMEOUT_MS)]) });
-		if (response.ok) return { cache: 'none', data: await response.arrayBuffer(), src };
+		if (response.ok && isImage(response)) return { cache: 'none', data: await response.arrayBuffer(), src };
 		await response.body?.cancel();
-		if (response.status >= 500) throw new Error(`${response.status} for ${src}`);
+		if (response.ok || response.status >= 500) throw new Error(`${response.status} ${response.headers.get('content-type')} for ${src}`);
 		return null;
 	};
 	return attempt().catch(attempt).catch(() => undefined);
@@ -552,8 +557,10 @@ export async function renderOgImage(target: OgTarget): Promise<OgRender | null> 
 	if (missing.length && !noto.length) state.complete = false;
 
 	/**
-	 * The card hero and the logos the renderer fetches itself: a cached image would keep a blank card for a year, so a network error, a timeout
-	 * or a 5xx is retried once, then flags the render as incomplete. A 4xx is a scan that does not exist, final for this render and flagged `missing`.
+	 * The card hero and the logos the renderer fetches itself: a cached image would keep a blank card for a year, so a network error, a timeout,
+	 * a 5xx, a success that is not an image or a body that dies is retried once, then flags the render as incomplete. A 4xx is a scan that does not
+	 * exist, final for this render and flagged `missing`. The body is read here because the renderer reads it after its own retries, and the last
+	 * error is a plain `Error` because the renderer would retry a `TypeError` or a timeout twice more.
 	 */
 	const fetchImage = (input: string, init?: RequestInit): Promise<Response> => {
 		const attempt = async () => {
@@ -561,20 +568,25 @@ export async function renderOgImage(target: OgTarget): Promise<OgRender | null> 
 			if (mirrored?.ok) return mirrored;
 			await mirrored?.body?.cancel();
 			const response = await fetch(input, { ...init, signal: AbortSignal.any([AbortSignal.timeout(IMAGE_TIMEOUT_MS), ...(init?.signal ? [init.signal] : [])]) });
-			if (response.status >= 500) throw new Error(`${response.status} for ${input}`);
+			if (response.status >= 500 || (response.ok && !isImage(response))) {
+				await response.body?.cancel();
+				throw new Error(`${response.status} ${response.headers.get('content-type')} for ${input}`);
+			}
+			const body = await response.arrayBuffer();
 			if (!response.ok) state.missing = true;
-			return response;
+			return new Response(body, response);
 		};
-		return attempt().catch(attempt).catch((error: unknown) => {
+		return attempt().catch(attempt).catch((cause: unknown) => {
 			state.complete = false;
-			throw error;
+			throw new Error(`Image fetch failed: ${input}`, { cause });
 		});
 	};
 
 	const bytes = await render(node, {
-		/** "from-font" keeps the renderer from fetching Twemoji images for characters like ☆, which Noto Sans JP draws. */
-		emoji: 'from-font',
-		fontFamilies: FONT_FAMILIES,
+		/** No emoji set, so the renderer draws characters like ☆ with Noto Sans JP instead of fetching Twemoji images. */
+		emoji: false,
+		/** Noto is only named when it is handed over: the renderer warns about a family that no font provides. */
+		fontFamilies: noto.length ? FONT_FAMILIES : FONT_FAMILIES.slice(0, 1),
 		fonts: [...CLASH_FONTS, ...noto.filter(({ unicodeRange }) => !unicodeRange.length || missing.some(codepoint => inRanges(codepoint, unicodeRange)))],
 		/**
 		 * JPEG at quality 85, measured on the WASM build over 30 interleaved renders: 103 ms and 160 kB, against 125 ms and 491 kB for PNG.
