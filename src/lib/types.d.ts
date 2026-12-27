@@ -303,16 +303,18 @@ export type CardDleGuessResponse =
 	}
 	| { error: string; success?: false };
 
-/** Row returned by the `search_public_users_with_stats` RPC. */
-export interface SearchedUser {
+/** Row returned by the `collectors` RPC, one per public profile. */
+export interface Collector {
+	copies: number;
 	created_at: string;
-	is_public: boolean;
+	/** Null until the first card. */
+	last_added_at: string | null;
 	profile_color: string | null;
-	unique_card_count: number;
+	sets: number;
+	/** The three priciest owned cards that have a scan, priciest first. */
+	top_cards: { image: string; name: string }[];
+	total_value: number;
+	unique_cards: number;
 	username: string;
+	wishlist_cards: number;
 }
-
-/** Response of `GET /api/search-users`. */
-export type SearchUsersResponse =
-	| { success: true; users: SearchedUser[] }
-	| { error: string; success?: false; };

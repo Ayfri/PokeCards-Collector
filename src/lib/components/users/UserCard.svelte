@@ -1,40 +1,48 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import Avatar from '#components/auth/Avatar.svelte';
-	import CalendarDaysIcon from '@lucide/svelte/icons/calendar-days';
-	import LayersIcon from '@lucide/svelte/icons/layers';
-	import { formatDate, timeAgo } from '#helpers/format.ts';
+	import CardFan from '#components/users/CardFan.svelte';
+	import CollectorFigures from '#components/users/CollectorFigures.svelte';
+	import { pluralize, roundedEuros, timeAgo } from '#helpers/format.ts';
+	import type { Collector } from '#lib/types.js';
+	import { profileColorOf } from '#src/constants.ts';
 
 	interface Props {
-		user: {
-		created_at: string;
-		profile_color?: string | null;
-		unique_card_count: number;
-		username: string;
-	};
+		collector: Collector;
 	}
 
-	let { user }: Props = $props();
+	let { collector }: Props = $props();
 </script>
 
 <a
-	aria-label={`View profile of ${user.username}`}
-	class="group bg-gray-800 border border-gray-700 rounded-xl overflow-hidden transition-all duration-300 ease-in-out transform hover:-translate-y-1 hover:shadow-xl hover:border-gold-400/70 hover:shadow-gold-400/30 cursor-pointer focus-ring"
-	href={resolve('/profile/[user]', { user: encodeURIComponent(user.username) })}
-	title={`View profile of ${user.username}`}
+	aria-label="Profile of {collector.username}: {pluralize(collector.unique_cards, 'unique card')} worth {roundedEuros(collector.total_value)}"
+	class="group focus-ring relative isolate flex h-full flex-col gap-2 overflow-hidden rounded-2xl border border-white/10 bg-gray-900 p-3.5 shadow-lg transition duration-300 hover:border-(--accent) motion-safe:hover:-translate-y-1"
+	href={resolve('/profile/[user]', { user: encodeURIComponent(collector.username) })}
+	style="--accent: {profileColorOf(collector.profile_color)}"
 >
-	<div class="p-4 flex flex-col items-center text-center space-y-1.5">
-		<Avatar class="size-16 text-2xl" profileColor={user.profile_color} username={user.username} />
-		<h3 class="text-lg font-semibold text-white group-hover:text-gold-400 transition-colors duration-200 truncate w-full pt-1">{user.username}</h3>
-		<div class="text-sm text-gray-300 space-y-0.5">
-			<p class="flex items-center justify-center gap-1.5 text-gold-400 group-hover:text-gold-300" title={`${user.unique_card_count} unique cards collected`}>
-				<LayersIcon size={14} />
-				{user.unique_card_count} unique card{user.unique_card_count !== 1 ? 's' : ''}
-			</p>
-			<p class="flex items-center justify-center gap-1.5 text-gray-400 text-xs" title={`Joined on ${formatDate(user.created_at)}`}>
-				<CalendarDaysIcon size={12} />
-				Joined {timeAgo(user.created_at)}
-			</p>
+	<div
+		class="pointer-events-none absolute inset-0 -z-10"
+		style="background: radial-gradient(ellipse 60% 80% at 100% 0%, color-mix(in oklab, var(--accent) 24%, transparent), transparent)"
+	></div>
+
+	<div class="flex items-center gap-2.5">
+		<Avatar class="size-10 shrink-0 text-lg" profileColor={collector.profile_color} username={collector.username} />
+		<div class="min-w-0">
+			<h3 class="truncate text-lg leading-tight font-bold text-white transition-colors group-hover:text-gold-400">{collector.username}</h3>
+			<p class="truncate text-xs text-gray-400">Joined {timeAgo(collector.created_at)}</p>
 		</div>
 	</div>
+
+	<div class="flex items-center justify-between gap-2">
+		<p class="min-w-0">
+			<span class="block text-4xl leading-none font-bold text-gold-400 tabular-nums">{collector.unique_cards.toLocaleString('en-US')}</span>
+			<span class="mt-1 block text-xs text-gray-300">unique {collector.unique_cards === 1 ? 'card' : 'cards'}</span>
+			{#if collector.last_added_at}
+				<span class="mt-1.5 block text-xs text-gray-400">Last card {timeAgo(collector.last_added_at)}</span>
+			{/if}
+		</p>
+		<CardFan cards={collector.top_cards} class="h-24 w-40 shrink-0 xl:h-28 xl:w-44" />
+	</div>
+
+	<CollectorFigures {collector} />
 </a>

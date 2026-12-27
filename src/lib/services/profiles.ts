@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getSupabaseBrowserClient, supabase } from '#lib/supabase.ts';
-import type { PublicProfile, SearchedUser, ServiceResponse } from '#lib/types.js';
+import type { Collector, PublicProfile, ServiceResponse } from '#lib/types.js';
 
 export async function getProfileByAuthId(authId: string, client: SupabaseClient) {
 	return client
@@ -43,20 +43,7 @@ export async function isUsernameTaken(username: string, client: SupabaseClient):
 	return { data: data && data.length > 0, error };
 }
 
-/**
- * Public collectors whose name contains `query`, most unique cards first; an empty query lists the top collectors.
- * The RPC returns every profile column including `auth_id`, which is dropped here so no caller can forward it.
- */
-export async function searchUsers(query: string, limit: number): Promise<ServiceResponse<SearchedUser[]>> {
-	const { data, error } = await supabase.rpc('search_public_users_with_stats', {
-		p_limit: limit,
-		p_query: query.toLowerCase().trim()
-	});
-
-	if (error) {
-		console.error('Supabase RPC error searching users with stats:', error);
-		return { data: null, error };
-	}
-
-	return { data: (data as (SearchedUser & { auth_id: string })[]).map(({ auth_id, ...user }) => user), error: null };
+/** The public collectors with their collection figures, most unique cards first. The function returns 200 at most, so the page then needs paging. */
+export async function getCollectors(): Promise<ServiceResponse<Collector[]>> {
+	return supabase.rpc('collectors');
 }

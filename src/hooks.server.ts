@@ -39,7 +39,6 @@ const PUBLIC_ROUTES = new Set([
 	'/api/cards-list',
 	'/api/image-proxy',
 	'/api/search',
-	'/api/search-users',
 	'/api/set-cards',
 	'/[card=cardPage]/[code=cardCode]',
 	'/[sitemap=cardSitemap]/[page]',

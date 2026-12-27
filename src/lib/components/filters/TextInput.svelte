@@ -17,8 +17,6 @@
 		/** Right-aligned in the label row, for a result count such as `12 of 202`. Nothing is drawn while it is empty. */
 		hint?: string | undefined;
 		icon?: LucideIcon;
-		/** Position of the icon, replacing the default `left-2`. */
-		iconClass?: string;
 		id: string;
 		label: string;
 		labelClass?: string;
@@ -34,7 +32,6 @@
 		clearable = false,
 		hint,
 		icon: Icon,
-		iconClass = 'left-2',
 		id,
 		label,
 		labelClass = '',
@@ -76,7 +73,7 @@
 	<div class="relative flex">
 		{#if Icon}
 			<Icon
-				class={['absolute top-1/2 -translate-y-1/2 pointer-events-none', iconClass, value ? 'text-gold-400' : 'text-gray-400']}
+				class={['absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none', value ? 'text-gold-400' : 'text-gray-400']}
 				size={16}
 			/>
 		{/if}

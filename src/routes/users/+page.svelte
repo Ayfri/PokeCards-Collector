@@ -1,21 +1,25 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import AlertTriangleIcon from '@lucide/svelte/icons/triangle-alert';
-	import CrownIcon from '@lucide/svelte/icons/crown';
-	import SearchIcon from '@lucide/svelte/icons/search';
-	import TrendingUpIcon from '@lucide/svelte/icons/trending-up';
-	import UserXIcon from '@lucide/svelte/icons/user-x';
-	import InfoIcon from '@lucide/svelte/icons/info';
-	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
-	import type { PageData } from './$types';
-	import type { SearchedUser, SearchUsersResponse } from '#lib/types.js';
-	import { pluralize } from '#helpers/format.ts';
-	import { readJson } from '#helpers/utils.ts';
-	import PageHeader, { type PageStat } from '#components/PageHeader.svelte';
+	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
+	import Avatar from '#components/auth/Avatar.svelte';
+	import FilterBar from '#components/filters/FilterBar.svelte';
+	import Select from '#components/filters/Select.svelte';
 	import TextInput from '#components/filters/TextInput.svelte';
+	import PageHeader, { type PageStat } from '#components/PageHeader.svelte';
+	import PodiumCard from '#components/users/PodiumCard.svelte';
 	import UserCard from '#components/users/UserCard.svelte';
-	import BouncyLoader from '#lib/components/BouncyLoader.svelte';
+	import { roundedEuros, timeAgo } from '#helpers/format.ts';
+	import type { Collector } from '#lib/types.js';
+	import ArrowUpDownIcon from '@lucide/svelte/icons/arrow-up-down';
+	import GemIcon from '@lucide/svelte/icons/gem';
+	import InfoIcon from '@lucide/svelte/icons/info';
+	import LayersIcon from '@lucide/svelte/icons/layers';
+	import SearchIcon from '@lucide/svelte/icons/search';
+	import AlertTriangleIcon from '@lucide/svelte/icons/triangle-alert';
+	import UserXIcon from '@lucide/svelte/icons/user-x';
+	import UsersIcon from '@lucide/svelte/icons/users';
+	import type { PageData } from './$types';
 
 	interface Props {
 		data: PageData;
@@ -23,183 +27,157 @@
 
 	let { data }: Props = $props();
 
-	const featuredUsers = $derived(data.featuredUsers || []);
-	const featuredUsersError = $derived(data.featuredUsersError);
+	/** Each sort puts the highest key first; ties keep the order of the RPC, by unique cards then name. */
+	const SORTS: Record<string, { key: (collector: Collector) => number; label: string }> = {
+		unique: { key: collector => collector.unique_cards, label: 'Unique cards' },
+		value: { key: collector => collector.total_value, label: 'Value' },
+		sets: { key: collector => collector.sets, label: 'Sets' },
+		active: { key: collector => Date.parse(collector.last_added_at ?? collector.created_at), label: 'Recently active' },
+		newest: { key: collector => Date.parse(collector.created_at), label: 'Newest member' },
+	};
+	const SORT_OPTIONS = Object.entries(SORTS).map(([value, { label }]) => ({ label, value }));
+	/** The DOM keeps the ranking order, and from `lg` the first place moves to the middle. */
+	const PODIUM_ORDER = ['lg:order-2', 'lg:order-1 motion-safe:[animation-delay:80ms]', 'lg:order-3 motion-safe:[animation-delay:160ms]'];
 
-	/** The featured list is ranked by unique cards, so its first entry is the biggest public collection. The site-wide count of collectors isn't loaded. */
-	const stats = $derived.by((): PageStat[] => {
-		const [top] = featuredUsers;
-		return top ? [
-			{ icon: CrownIcon, label: `top collector · ${pluralize(top.unique_card_count, 'card')}`, title: `${top.username} holds ${pluralize(top.unique_card_count, 'unique card')}`, value: top.username },
-		] : [];
-	});
+	/** A shallow `goto` leaves `page.url` alone and sets `page.shallow`, which a Back into this entry restores. */
+	const params = $derived((page.shallow?.url ?? page.url).searchParams);
+	let query = $derived(params.get('q') ?? '');
+	let sortBy = $derived(SORT_OPTIONS.find(({ value }) => value === params.get('sort'))?.value ?? 'unique');
 
-	let searchQuery = $state('');
-	let searchResults: SearchedUser[] = $state([]);
-	let isLoadingSearch = $state(false);
-	let isInitialSearchState = $state(true);
-	let searchErrorMessage = $state('');
-
-	function updateUrlWithoutNavigating(query: string) {
-		const url = new URL(window.location.href);
-		if (query) {
-			url.searchParams.set('q', query);
-		} else {
-			url.searchParams.delete('q');
-		}
-		goto(url, { replace: true, shallow: true });
+	/** The list filters and sorts in the browser, so the address only has to follow the two controls. */
+	function syncUrl() {
+		const url = new URL(page.url.href);
+		if (query) url.searchParams.set('q', query);
+		else url.searchParams.delete('q');
+		if (sortBy === 'unique') url.searchParams.delete('sort');
+		else url.searchParams.set('sort', sortBy);
+		goto(url, { replace: true, reset: false, shallow: true });
 	}
 
-	/** Numbers each search: a slow response that lands after a newer search or a clear is dropped instead of restoring old results and `?q=`. */
-	let latestSearch = 0;
-
-	async function performSearchUsers() {
-		const search = ++latestSearch;
-		isLoadingSearch = true;
-		isInitialSearchState = false;
-		searchErrorMessage = '';
-
-		try {
-			if (!searchQuery.trim()) {
-				searchResults = [];
-				updateUrlWithoutNavigating('');
-				isLoadingSearch = false;
-				return;
-			}
-
-			const query = searchQuery;
-			const response = await fetch(`/api/search-users?q=${encodeURIComponent(query)}&limit=12`);
-			const responseData = await readJson<SearchUsersResponse>(response, { error: 'Invalid server response' });
-			/** The field already changed: the debounced search for its new text is on its way, and this answer is for the old one. */
-			if (search !== latestSearch || query !== searchQuery) return;
-
-			if (responseData.success) {
-				searchResults = responseData.users;
-				updateUrlWithoutNavigating(query);
-			} else {
-				console.error('Error searching users:', responseData.error);
-				searchErrorMessage = 'Failed to search users. Please try again later.';
-				searchResults = [];
-			}
-		} catch (error) {
-			if (search !== latestSearch) return;
-			console.error('Failed to search users:', error);
-			searchErrorMessage = 'An unexpected error occurred. Please try again later.';
-			searchResults = [];
-		} finally {
-			if (search === latestSearch) isLoadingSearch = false;
-		}
+	function changeSort(value: string) {
+		sortBy = value;
+		syncUrl();
 	}
 
-	onMount(() => {
-		const urlParams = new URLSearchParams(window.location.search);
-		const queryParam = urlParams.get('q');
-
-		if (queryParam) {
-			searchQuery = queryParam;
-			performSearchUsers();
-		}
+	const term = $derived(query.trim().toLowerCase());
+	const matches = $derived(data.collectors.filter(collector => collector.username.toLowerCase().includes(term)));
+	const ranked = $derived.by(() => {
+		const { key } = SORTS[sortBy]!;
+		return matches.filter(collector => collector.unique_cards > 0).toSorted((a, b) => key(b) - key(a));
 	});
+	const podium = $derived(sortBy === 'unique' && !term ? ranked.slice(0, 3) : []);
+	const others = $derived(ranked.slice(podium.length));
+	const newcomers = $derived(matches.filter(collector => !collector.unique_cards).toSorted((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)));
+
+	/** Totals of every public collector, not of the search. */
+	const stats = $derived.by((): PageStat[] => data.collectors.length ? [
+		{ icon: UsersIcon, label: 'collectors', title: 'Members with a public profile', value: data.collectors.length.toLocaleString('en-US') },
+		{ icon: LayersIcon, label: 'cards collected', title: 'Every copy in the public collections', value: data.collectors.reduce((sum, collector) => sum + collector.copies, 0).toLocaleString('en-US') },
+		{ icon: GemIcon, label: 'total value', title: 'Cardmarket value of the public collections', value: roundedEuros(data.collectors.reduce((sum, collector) => sum + collector.total_value, 0)) },
+	] : []);
 </script>
 
-<div class="container mx-auto px-4 pb-6 space-y-6 md:space-y-10 text-white">
+<div class="container mx-auto space-y-6 px-4 pb-6 text-white">
 	<PageHeader
-		lede="Browse public collections, see who holds the most unique cards, or search a collector by name."
+		lede="Browse public collections, compare who holds the most cards, or search a collector by name."
 		{stats}
 		title="Users & Collectors"
-	/>
+	>
+		{#snippet controls()}
+			<FilterBar>
+				{#snippet search()}
+					<TextInput
+						bind:value={query}
+						clearable
+						icon={SearchIcon}
+						id="user-search"
+						label="Search"
+						onDebouncedInput={syncUrl}
+						placeholder="Username..."
+					/>
+				{/snippet}
+				{#snippet sort()}
+					<Select activeCondition={sortBy !== 'unique'} bind:value={() => sortBy, changeSort} icon={ArrowUpDownIcon} id="user-sort" label="Sort by" options={SORT_OPTIONS} />
+				{/snippet}
+			</FilterBar>
+		{/snippet}
+	</PageHeader>
 
-	<section aria-labelledby="search-users-title" class="sticky top-0 z-30 py-4 -mx-4 px-4 shadow-lg rounded-b-xl mb-6">
-		<h2 class="text-xl md:text-2xl font-semibold text-white flex items-center gap-2 mb-3 sr-only" id="search-users-title">
-			Find a Specific User
-		</h2>
-		<div class="max-w-xl mx-auto">
-			<TextInput
-				applyOnMount
-				aria-label="Search users by username"
-				bind:value={searchQuery}
-				class="w-full pl-11! py-3 bg-gray-800 border border-gray-700 rounded-xl focus:border-gold-400 text-white shadow-xs placeholder-gray-500 h-auto!"
-				clearable
-				icon={SearchIcon}
-				iconClass="left-4"
-				id="user-search"
-				label="Search users by username"
-				labelClass="sr-only"
-				onDebouncedInput={performSearchUsers}
-				placeholder="Search public users by username..."
-			/>
+	{#if data.collectorsError}
+		<div class="alert-error mx-auto max-w-md text-center">
+			<AlertTriangleIcon class="mx-auto mb-3 text-red-400" size={40} />
+			<h2 class="mb-1 text-xl font-semibold text-white">Error Loading Collectors</h2>
+			<p class="text-gray-300">{data.collectorsError}</p>
 		</div>
-	</section>
-
-	{#if isLoadingSearch}
-		<div class="flex justify-center items-center pt-6">
-			<BouncyLoader gradientColorEnd="#FFFFFF" gradientColorStart="#FFFFFF" size={30} />
-			<span class="ml-3 text-white">Searching users...</span>
-		</div>
-	{:else if searchErrorMessage}
-		<div class="alert-error text-center max-w-md mx-auto">
-			<AlertTriangleIcon class="mx-auto mb-2 text-red-400" size={36} />
-			<h3 class="text-xl font-semibold text-white mb-1">Search Error</h3>
-			<p class="text-gray-300 mb-3 text-sm px-4">{searchErrorMessage}</p>
-			<button
-				class="px-4 py-1.5 bg-blue-500 text-white rounded-lg hover:bg-blue-400 transition-colors text-sm font-medium shadow-md hover:shadow-lg"
-				onclick={performSearchUsers}
-				title="Run the search again"
-			>
-				<RotateCcwIcon class="inline -mt-0.5 mr-1" size={14} />
-				Try Again
-			</button>
-		</div>
-	{:else if !isInitialSearchState}
-		{#if searchResults.length > 0}
-			<div class="space-y-4">
-				<h3 class="text-xl font-semibold text-white mb-3">Search Results ({searchResults.length})</h3>
-				<div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-5">
-					{#each searchResults as user (user.username)}
-						<UserCard {user} />
-					{/each}
-				</div>
-			</div>
-		{:else if searchQuery.trim() !== ''}
-			<div class="text-center py-8 bg-gray-800/70 backdrop-blur-xs rounded-lg border border-gray-700 max-w-md mx-auto shadow-lg">
-				<UserXIcon class="mx-auto mb-3 text-gray-400" size={40} />
-				<h3 class="text-xl font-semibold text-white mb-1">No Users Found</h3>
-				<p class="text-gray-400 px-4">No public users match <strong class="text-gold-400">"{searchQuery}"</strong>. Try a different search term.</p>
-			</div>
-		{/if}
-	{:else if featuredUsers.length > 0 || featuredUsersError}
-	    <div class="w-full max-w-175 mx-auto h-px bg-linear-to-r from-transparent via-gold-400/50 to-transparent my-6"></div>
 	{/if}
 
-	<section aria-labelledby="featured-users-title" class="space-y-4">
-		<h2 class="text-xl md:text-2xl font-bold text-gold-400 flex items-center gap-3" id="featured-users-title">
-			<CrownIcon size={28} />
-			Featured Collectors
-		</h2>
-		{#if featuredUsersError}
-			<div class="alert-error text-center my-6">
-				<AlertTriangleIcon class="mx-auto mb-3 text-red-400" size={40} />
-				<h3 class="text-xl font-semibold text-white mb-1">Error Loading Featured Collectors</h3>
-				<p class="text-gray-300">{featuredUsersError}</p>
-			</div>
-		{:else if featuredUsers.length > 0}
-			<div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-5">
-				{#each featuredUsers as user (user.username)}
-					<UserCard {user} />
+	{#if podium.length}
+		<section aria-labelledby="podium-title">
+			<h2 class="sr-only" id="podium-title">Top collectors</h2>
+			<ol class="grid list-none gap-4 p-0 lg:grid-cols-[1fr_1.15fr_1fr] lg:items-end lg:gap-5" role="list">
+				{#each podium as collector, index (collector.username)}
+					<li class={['min-w-0 motion-safe:animate-reveal max-lg:mx-auto max-lg:w-full max-lg:max-w-md', PODIUM_ORDER[index]]}>
+						<PodiumCard {collector} rank={index + 1} />
+					</li>
 				{/each}
-			</div>
-		{:else}
-			<div class="text-center my-6 p-5 bg-gray-800/70 backdrop-blur-xs rounded-lg border border-gray-700 shadow-lg">
-				<TrendingUpIcon class="mx-auto mb-3 text-gray-400" size={40} />
-				<h3 class="text-xl font-semibold text-white mb-1">No Featured Collectors Yet</h3>
-				<p class="text-gray-400 mb-2">Check back later to see top collectors!</p>
-				<p class="text-sm text-gray-500">To appear here, make your profile public and add cards to your collection.</p>
-			</div>
-		{/if}
-	</section>
+			</ol>
+		</section>
+	{/if}
 
-	<div class="text-center p-3 bg-gray-800/50 rounded-lg border border-gray-700/50 flex items-center justify-center gap-2 text-sm text-gray-400">
+	{#if others.length}
+		<section aria-labelledby="collectors-title">
+			<h2 class="mb-3 flex items-baseline gap-2 text-xl font-bold text-gold-400 md:text-2xl" id="collectors-title">
+				{podium.length ? 'More collectors' : 'Collectors'}
+				<span class="text-sm font-normal text-gray-400 tabular-nums">{others.length.toLocaleString('en-US')}</span>
+			</h2>
+			<ul class="grid list-none grid-cols-1 gap-4 p-0 sm:grid-cols-2 lg:grid-cols-3" role="list">
+				{#each others as collector (collector.username)}
+					<li class="min-w-0">
+						<UserCard {collector} />
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
+
+	{#if newcomers.length}
+		<section aria-labelledby="newcomers-title">
+			<h2 class="mb-3 text-lg font-bold text-gray-300" id="newcomers-title">Just getting started</h2>
+			<ul class="flex list-none flex-col gap-2 p-0 sm:flex-row sm:flex-wrap" role="list">
+				{#each newcomers as collector (collector.username)}
+					<li class="min-w-0">
+						<a
+							aria-label="Profile of {collector.username}"
+							class="focus-ring flex items-center gap-2.5 rounded-full border border-white/10 bg-gray-900 py-1.5 pr-4 pl-1.5 transition-colors hover:border-gold-400"
+							href={resolve('/profile/[user]', { user: encodeURIComponent(collector.username) })}
+						>
+							<Avatar class="size-9 shrink-0 text-base" profileColor={collector.profile_color} username={collector.username} />
+							<span class="min-w-0">
+								<span class="block truncate text-sm font-semibold text-white">{collector.username}</span>
+								<span class="flex gap-x-3 text-xs text-gray-400">
+									<span>Joined {timeAgo(collector.created_at)}</span>
+									{#if collector.wishlist_cards}
+										<span class="text-gold-400">{collector.wishlist_cards.toLocaleString('en-US')} wished</span>
+									{/if}
+								</span>
+							</span>
+						</a>
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
+
+	{#if term && !ranked.length && !newcomers.length && !data.collectorsError}
+		<div class="mx-auto max-w-md rounded-2xl border border-white/10 bg-gray-900 px-4 py-8 text-center">
+			<UserXIcon class="mx-auto mb-3 text-gray-400" size={40} />
+			<h2 class="mb-1 text-xl font-semibold">No collector found</h2>
+			<p class="break-words text-gray-400">No public profile matches <strong class="text-gold-400">"{query.trim()}"</strong>.</p>
+		</div>
+	{/if}
+
+	<p class="flex items-center justify-center gap-2 rounded-lg border border-gray-700/50 bg-gray-800/50 p-3 text-center text-sm text-gray-400">
 		<InfoIcon class="shrink-0" size={16} />
-		<span>Want to be featured? Make your profile public and grow your collection!</span>
-	</div>
+		Want to be on this page? Make your profile public and add cards to your collection.
+	</p>
 </div>
