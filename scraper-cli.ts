@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
 
-import { select } from '@inquirer/prompts';
 import { parseArgs, styleText } from 'node:util';
 import { CATALOGUES, type Language, LANGUAGES } from './src/lib/helpers/catalogues.js';
 import type { PublishSummary } from './src/lib/helpers/catalogue-snapshot.js';
@@ -262,7 +261,7 @@ function usage(): void {
 ${bold('Pokémon data scraper')} ${dim('- TCGdex -> src/assets/ -> Supabase -> R2')}
 
   ${dim('$')} bun run scrapers ${accent('<command>')} [options]
-  ${dim('$')} bun run scrapers               ${dim('# interactive menu')}
+  ${dim('$')} bun run scrapers               ${dim('# asks which command to run')}
 
 ${bold('Commands')}
 ${commands.map(command => `  ${accent(command.name.padEnd(10))} ${command.description}${command.flags ? `\n  ${' '.repeat(10)} ${dim(command.flags)}` : ''}`).join('\n')}
@@ -321,10 +320,12 @@ async function main(): Promise<void> {
 		target: positionals[1],
 	};
 
-	const name = positionals[0] ?? await select({
-		choices: commands.map(command => ({ name: `${accent(command.name)} ${dim('-')} ${command.description}`, value: command.name })),
-		message: 'Choose a command:',
-	});
+	if (!positionals[0]) usage();
+	const name = positionals[0] ?? prompt('Command:');
+	if (!name) {
+		process.exitCode = 1;
+		return;
+	}
 
 	const command = commands.find(entry => entry.name === name);
 	if (!command) {

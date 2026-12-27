@@ -160,7 +160,7 @@ TCGdex needs no API key.
 
 ## 📊 Data Scraping
 
-`bun run scrapers` opens an interactive menu, `bun run scrapers <command>` runs one command directly, and
+`bun run scrapers` lists the commands and asks for one, `bun run scrapers <command>` runs one directly, and
 `bun run scrapers --help` lists everything.
 
 <details>
@@ -245,7 +245,7 @@ Set `PUBLIC_NO_IMAGES=true` to render placeholders instead and develop without b
 | `bun run preview:worker` | Build, then serve the real Worker locally with `wrangler dev` |
 | `bun run deploy` | Build, then `wrangler deploy` (site Worker, `wrangler.toml`) |
 | `bun run deploy:scraper` | Deploy the daily scraper Worker (`wrangler.scraper.toml`) |
-| `bun run scrapers` | Scraper CLI - a command as argument, the interactive menu without |
+| `bun run scrapers` | Scraper CLI - a command as argument, it asks for one without |
 
 There is no test suite and no lint script. `svelte-check` is installed but not wired to a script; run it with
 `bunx svelte-check`.
