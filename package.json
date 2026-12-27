@@ -20,26 +20,25 @@
 		"scrapers": "bun --env-file=.env scraper-cli.ts"
 	},
 	"dependencies": {
-		"@lucide/svelte": "^1.71.0",
+		"@lucide/svelte": "^1.96.0",
 		"@supabase/ssr": "^0.12.7",
-		"@supabase/supabase-js": "^2.119.0",
-		"@sveltejs/adapter-cloudflare": "^8.0.2",
-		"@sveltejs/kit": "^3.2.0",
+		"@supabase/supabase-js": "^2.121.0",
+		"@sveltejs/adapter-cloudflare": "^8.0.4",
+		"@sveltejs/kit": "^3.7.0",
 		"countup.js": "^2.10.1",
-		"svelte": "^5.57.3",
-		"takumi-js": "^2.20.0",
+		"svelte": "^5.63.0",
+		"takumi-js": "^2.24.1",
 		"vanilla-colorful": "^0.7.2"
 	},
 	"devDependencies": {
-		"@cloudflare/workers-types": "^5.20261110.1",
-		"@inquirer/prompts": "^8.7.5",
-		"@sveltejs/vite-plugin-svelte": "^7.3.1",
+		"@cloudflare/workers-types": "^5.20261223.1",
+		"@sveltejs/vite-plugin-svelte": "^7.4.0",
 		"@tailwindcss/vite": "^4.3.5",
-		"@types/node": "^26.6.6",
-		"svelte-check": "^4.7.8",
+		"@types/node": "^26.6.12",
+		"svelte-check": "^4.8.2",
 		"tailwindcss": "^4.3.5",
 		"typescript": "^6.0.3",
-		"vite": "^8.3.7",
-		"wrangler": "^4.160.0"
+		"vite": "^8.4.6",
+		"wrangler": "^4.177.0"
 	}
 }

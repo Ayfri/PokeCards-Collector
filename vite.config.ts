@@ -10,7 +10,16 @@ export default defineConfig(({mode}) => ({
 		minify: true,
 	},
 	css: {
+		/** Deprecated for `dev.sourcemap.css`, which `@tailwindcss/vite` 4.3.5 does not read yet: its rules would lose their source file in DevTools. */
 		devSourcemap: mode === 'development',
+	},
+	environments: {
+		ssr: {
+			optimizeDeps: {
+				/** The adapter leaves this scan without entries, so `vite dev` met each dependency mid-request, reloaded and answered that page with a 500. */
+				entries: ['src/hooks.server.ts', 'src/routes/**/*.{svelte,ts}'],
+			},
+		},
 	},
 	plugins: [
 		tailwindcss(),
