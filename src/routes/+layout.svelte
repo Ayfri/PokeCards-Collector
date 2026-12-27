@@ -89,32 +89,6 @@
 	<link crossorigin="anonymous" href="https://assets.tcgdex.net" rel="preconnect"/>
 	<link crossorigin="anonymous" href="https://cdn.jsdelivr.net" rel="preconnect"/>
 	<link href="https://www.googletagmanager.com" rel="dns-prefetch"/>
-
-	<!-- About 97% of the Google Analytics users of Sep-Oct 2026 were headless browsers from AWS data centres, so gtag never loads when `navigator.webdriver` is set. -->
-	<script>
-		if (!navigator.webdriver) {
-			window.dataLayer = window.dataLayer || [];
-
-			function gtag() {
-				dataLayer.push(arguments);
-			}
-
-			gtag('js', new Date());
-			gtag('config', 'G-PS0GZ8MEB8');
-
-			const gtagScript = document.createElement('script');
-			gtagScript.async = true;
-			gtagScript.src = 'https://www.googletagmanager.com/gtag/js?id=G-PS0GZ8MEB8';
-			/* Not into the head: a node added here sits among the head elements Svelte hydrates, which made hydration fail and the whole page render again. */
-			document.documentElement.appendChild(gtagScript);
-		}
-	</script>
-
-	<script
-		data-cf-beacon={`{"token": "9409bd4087bd4c07bd6e98a85b1a21c9"}`}
-		defer
-		src="https://static.cloudflareinsights.com/beacon.min.js"
-	></script>
 </svelte:head>
 <Seo
 	breadcrumbs={page.data.breadcrumbs}

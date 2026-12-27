@@ -15,6 +15,27 @@
 		<link rel="icon" href="/favicon.png" type="image/png" />
 		<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
 		<link rel="search" href="/opensearch.xml" type="application/opensearchdescription+xml" title="PokéCards" />
+		<!-- The analytics scripts stay here, above everything Svelte hydrates: Cloudflare Zaraz and gtag insert their own scripts before the first
+		     script of the document, and one inserted among the nodes of a `svelte:head` made hydration fail and the whole page render again. -->
+		<!-- About 97% of the Google Analytics users of Sep-Oct 2026 were headless browsers from AWS data centres, so gtag never loads when `navigator.webdriver` is set. -->
+		<script>
+			if (!navigator.webdriver) {
+				window.dataLayer = window.dataLayer || [];
+
+				function gtag() {
+					dataLayer.push(arguments);
+				}
+
+				gtag('js', new Date());
+				gtag('config', 'G-PS0GZ8MEB8');
+
+				const gtagScript = document.createElement('script');
+				gtagScript.async = true;
+				gtagScript.src = 'https://www.googletagmanager.com/gtag/js?id=G-PS0GZ8MEB8';
+				document.currentScript.after(gtagScript);
+			}
+		</script>
+		<script data-cf-beacon='{"token": "9409bd4087bd4c07bd6e98a85b1a21c9"}' defer src="https://static.cloudflareinsights.com/beacon.min.js"></script>
 		<!-- The title, the canonical, every Open Graph tag and the JSON-LD graph come from `Seo.svelte`, never from here:
 		     a second copy in this shell would ship duplicated tags on every page. -->
 		%sveltekit.head%
