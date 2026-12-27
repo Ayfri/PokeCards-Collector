@@ -66,8 +66,8 @@
 	{#snippet children(close)}
 		<ul class="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
 			{#each binder.binders as item (item.id)}
-				{@const active = item.id === binder.activeId}
-				{@const filled = item.pages.reduce((total, sheet) => total + sheet.filter(Boolean).length, 0)}
+				{const active = $derived(item.id === binder.activeId)}
+				{const filled = $derived(item.pages.reduce((total, sheet) => total + sheet.filter(Boolean).length, 0))}
 				<li>
 					<button
 						aria-current={active || undefined}

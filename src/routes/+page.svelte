@@ -344,7 +344,7 @@
 		</h2>
 		<div class="grid grid-cols-1 md:grid-cols-3 gap-8 text-center">
 			{#each FEATURES as feature (feature.name)}
-				{@const auth = feature.auth}
+				{const auth = $derived(feature.auth)}
 				<div class="card-tile p-6">
 					<div class="flex justify-center mb-4">
 						<feature.icon class="text-gold-400" size={40} />

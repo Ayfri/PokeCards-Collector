@@ -173,13 +173,13 @@
 	<!-- Intro only: an outro at the root of a page keeps the whole list in the document while the next page transitions in below it. -->
 	<div in:fly={{ delay: 400, duration: 400, y: 50 }}>
 		{#each seriesKeys as series, index (series)}
-			{@const seriesSets = groupedTiles[series].flatMap(tile => tile.sets)}
+			{const seriesSets = $derived(groupedTiles[series].flatMap(tile => tile.sets))}
 			<div class="mb-8">
 				<GroupHeading meta={[yearSpan(seriesSets), pluralize(seriesSets.length, 'set')].filter(Boolean)} name={series} value={formatEuros(seriesSets.reduce((acc, set) => acc + set.totalPrice, 0))} />
 				
 				<div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6" in:fly={{ delay: 200 * index, duration: 500, y: 50 }}>
 					{#each groupedTiles[series] as tile, position (tile.set.setId)}
-						{@const set = tile.set}
+						{const set = $derived(tile.set)}
 						<div class="card-tile overflow-hidden h-full flex flex-col">
 							<!-- A kit has no set page of its own: its halves are linked by the chips, so the tile body is not a link. -->
 							<svelte:element

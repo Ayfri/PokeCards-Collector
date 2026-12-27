@@ -174,7 +174,7 @@
 					</div>
 					<ul class="max-h-[min(32rem,60dvh)] overflow-y-auto" id={listId} role="listbox">
 						{#each visible as suggestion, index (suggestion.cardCode)}
-							{@const set = setsById.get(suggestion.setId)}
+							{const set = $derived(setsById.get(suggestion.setId))}
 							<!-- The options are driven from the combobox input (arrows and Enter), so they take no key handler of their own. -->
 							<!-- svelte-ignore a11y_click_events_have_key_events -->
 							<li

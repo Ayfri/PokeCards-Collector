@@ -41,13 +41,13 @@
 		<form
 			class="space-y-4"
 			method="POST"
-			use:enhance={() => {
+			{@attach enhance(() => {
 				submitting = true;
 				return async ({ update }) => {
 					await update({ reset: false });
 					submitting = false;
 				};
-			}}
+			})}
 		>
 			<PasswordField autocomplete="new-password" bind:value={password} id="password" label="New password" name="password" placeholder="••••••••" strength />
 			<PasswordField autocomplete="new-password" id="confirm-password" label="Confirm new password" name="confirmPassword" placeholder="••••••••" />

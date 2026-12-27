@@ -185,7 +185,7 @@
 		{/if}
 		<div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 md:gap-6">
 		{#each section.pokemons as pokemon, index (pokemon.id)}
-			{@const owned = ownedOf(pokemon)}
+			{const owned = $derived(ownedOf(pokemon))}
 			<!-- A real link, not a button calling `goto`: crawlers only follow `href`s, and this page is the one hub linking every Pokémon. -->
 			<a
 				class="card-tile focus-ring group relative overflow-hidden p-3 flex flex-col items-center text-center [content-visibility:auto] [contain-intrinsic-size:auto_11rem]"

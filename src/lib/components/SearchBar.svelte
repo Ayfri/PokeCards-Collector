@@ -220,8 +220,8 @@
 				</a>
 			{/each}
 			{#each cardResults as result (result.card.cardCode)}
-				{@const card = result.card}
-				{@const isAdded = addedCards.has(card.cardCode)}
+				{const card = $derived(result.card)}
+				{const isAdded = $derived(addedCards.has(card.cardCode))}
 				<a
 					class="block hover:bg-gray-800 transition-colors duration-200 border-b border-gray-700 last:border-b-0 relative"
 					href={cardPath('en', card)}

@@ -155,13 +155,13 @@
 								action="?/updateProfile"
 								class="flex flex-col gap-5"
 								method="POST"
-								use:enhance={() => {
+								{@attach enhance(() => {
 									saving = true;
 									return async ({update}) => {
 										await update({reset: false});
 										saving = false;
 									};
-								}}
+								})}
 							>
 								<div class="flex items-center gap-4 rounded-lg border border-gray-700/60 bg-gray-900/50 p-4">
 									<Avatar class="size-16 text-3xl" profileColor={profileColor} username={profile.username || 'U'} />
@@ -203,14 +203,14 @@
 									flushSync();
 									event.currentTarget.requestSubmit();
 								}}
-								use:enhance={() => {
+								{@attach enhance(() => {
 									savingVisibility = true;
 									return async ({result, update}) => {
 										await update({reset: false});
 										if (result.type !== 'success') isPublic = profile?.is_public ?? false;
 										savingVisibility = false;
 									};
-								}}
+								})}
 							>
 								<Checkbox bind:checked={isPublic} disabled={savingVisibility} id="is-public" label="Public profile" />
 								<input name="is_public" type="hidden" value={isPublic} />

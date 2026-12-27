@@ -56,7 +56,7 @@
 	<h3 class="mt-5 mb-2 text-sm font-medium text-gray-300">Guess distribution</h3>
 	<div class="flex flex-col gap-1">
 		{#each PRICE_TIERS as tier, index (index)}
-			{@const count = stats.distribution[index] ?? 0}
+			{const count = $derived(stats.distribution[index] ?? 0)}
 			<div class="grid grid-cols-[5.5rem_1fr] items-center gap-2 text-xs">
 				<span class="text-gray-400">{tierLabel(index)}</span>
 				<div

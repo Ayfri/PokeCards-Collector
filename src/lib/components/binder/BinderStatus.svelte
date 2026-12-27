@@ -77,7 +77,7 @@
 	{/if}
 
 	{#if binder.armed}
-		{@const armed = binderCards.tile(binder.armed)}
+		{const armed = $derived(binderCards.tile(binder.armed))}
 		<span class="flex items-center gap-2 text-gold-400">
 			{#if armed.image}<CardImage alt="" class="w-5 shrink-0 rounded-[2px]" imageUrl={armed.image} lazy={false} lowRes />{/if}
 			Placing {armed.name}: click a slot, Esc cancels

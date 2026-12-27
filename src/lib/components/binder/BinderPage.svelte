@@ -40,7 +40,7 @@
 			style:width="min(100%, calc(100cqh * {columns * 2.5} / {rows * 3.5}))"
 		>
 			{#each Array(slotsPerPage) as _, position (position)}
-				{@const tile = slots[position] ?? null}
+				{const tile = $derived(slots[position] ?? null)}
 				{#if cell}
 					{@render cell(position, tile)}
 				{:else}

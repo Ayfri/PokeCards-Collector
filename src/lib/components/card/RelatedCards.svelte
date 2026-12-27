@@ -114,8 +114,8 @@
 				<!-- The placeholders are what the server renders, so each one is a real link to its print for crawlers. They keep the
 				     prop order, not the persisted sort, which only exists in the browser and would break hydration. -->
 				{#each cards as card (card.cardCode)}
-					{@const setName = setIndex.get(card.setId)?.name ?? card.setName}
-					{@const price = cardPrice(prices[card.cardCode])}
+					{const setName = $derived(setIndex.get(card.setId)?.name ?? card.setName)}
+					{const price = $derived(cardPrice(prices[card.cardCode]))}
 					<a class="flex flex-col items-center text-sm" href={cardPath(catalogue.language, card)} title="{card.name} - {setName}">
 						<div class="w-full animate-pulse rounded-lg bg-gray-700/50" style="aspect-ratio: 63/88;"></div>
 						<span class="mt-0.5 flex h-5 items-center font-bold">{setName}</span>
@@ -124,10 +124,10 @@
 				{/each}
 			{:else}
 			{#each sortedCards as card (card.cardCode)}
-				{@const cardPokemon = pokemonIndex.get(card.pokemonNumber ?? 0)}
-				{@const cardSet = setIndex.get(card.setId)}
-				{@const price = cardPrice(prices[card.cardCode])}
-				{@const path = cardPath(catalogue.language, card)}
+				{const cardPokemon = $derived(pokemonIndex.get(card.pokemonNumber ?? 0))}
+				{const cardSet = $derived(setIndex.get(card.setId))}
+				{const price = $derived(cardPrice(prices[card.cardCode]))}
+				{const path = $derived(cardPath(catalogue.language, card))}
 				<div
 					class="relative flex flex-col items-center transition-transform duration-300 hover:-translate-y-1"
 					data-card-path={path}

@@ -90,7 +90,7 @@
 				<span class="text-xs text-gray-300">Pocket layout:</span>
 				<div class="grid grid-cols-4 gap-1">
 					{#each PRESETS as { columns, rows } (`${rows}x${columns}`)}
-						{@const active = binder.rows === rows && binder.columns === columns}
+						{const active = $derived(binder.rows === rows && binder.columns === columns)}
 						<button
 							aria-pressed={active}
 							class={[

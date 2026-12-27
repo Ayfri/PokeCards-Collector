@@ -189,7 +189,7 @@
 				<span class="text-xs text-gray-300" id="supertype-label">Card Type</span>
 				<div class="grid grid-cols-2 gap-1 sm:grid-cols-4">
 					{#each SUPERTYPE_OPTIONS as option (option.value)}
-						{@const Icon = supertypeIcons[option.value]}
+						{const Icon = $derived(supertypeIcons[option.value])}
 						<Chip isActive={filters.supertype === option.value} onClick={() => selectSupertype(filters.supertype === option.value ? 'all' : option.value)}>
 							{#if Icon}
 								<Icon size={14} />

@@ -27,9 +27,9 @@
 
 <div class="flex shrink-0 items-center gap-2 overflow-x-auto pb-1">
 	{#each binder.pages as sheet, index (index)}
-		{@const filled = sheet.filter(Boolean).length}
-		{@const current = binder.visiblePages.includes(index)}
-		{@const label = `Page ${index + 1}, ${filled} of ${sheet.length} filled`}
+		{const filled = $derived(sheet.filter(Boolean).length)}
+		{const current = $derived(binder.visiblePages.includes(index))}
+		{const label = $derived(`Page ${index + 1}, ${filled} of ${sheet.length} filled`)}
 		<div
 			class={['relative shrink-0 transition-opacity', dragFrom === index && 'opacity-50']}
 			draggable="true"

@@ -99,7 +99,7 @@
 		<div class="absolute size-px" style="top: {totalHeight}px;"></div>
 
 		{#each visibleItems as item, offset (item.cardCode)}
-			{@const index = startIndex + offset}
+			{const index = $derived(startIndex + offset)}
 			<div
 				class="absolute"
 				style="top: {Math.floor(index / itemsPerRow) * rowHeight + marginTop}px; left: {(index % itemsPerRow) * (itemWidth + gapX) + leftMargin}px; width: {itemWidth}px; height: {itemHeight}px;"
